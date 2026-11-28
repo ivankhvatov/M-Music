@@ -143,6 +143,8 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         isOnScreen = true
+        // In case the screen is on top again without its room having changed.
+        holdInsetsWhileCovered()
         zoomed = nil
         for case let cell as MediaRowCell in collectionView.visibleCells { cell.removeZoomSource() }
         // Nothing stays marked on a list that's back. A swipe back while the row's screen is still
@@ -160,6 +162,37 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         ScrollState.shared.set(scrolling: false)
+    }
+
+    // MARK: - Insets
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        holdInsetsWhileCovered()
+    }
+
+    /// Keeps the list where it is while another screen opens over it. Part way into that push
+    /// UIKit gives this screen the room of its large title again, scrolled away as the title may
+    /// be, and the list dropped by that much just as the row's screen began to zoom out of it.
+    /// SwiftUI's own lists stay put, so this one holds the insets it had until its screen is on
+    /// top again.
+    private func holdInsetsWhileCovered() {
+        // The screen the navigation stack holds: this list is somewhere inside it.
+        let screen = sequence(first: self as UIViewController, next: \.parent)
+            .first { $0.parent is UINavigationController }
+        let isCovered = screen.map { ($0.parent as? UINavigationController)?.topViewController !== $0 } ?? false
+        guard isCovered != (collectionView.contentInsetAdjustmentBehavior == .never) else { return }
+        // The scroll view hasn't yet moved its content for the new safe area: this is called first.
+        let offset = collectionView.contentOffset
+        if isCovered {
+            let insets = collectionView.adjustedContentInset
+            collectionView.contentInsetAdjustmentBehavior = .never
+            collectionView.contentInset = insets
+        } else {
+            collectionView.contentInset = .zero
+            collectionView.contentInsetAdjustmentBehavior = .automatic
+        }
+        collectionView.contentOffset = offset
     }
 
     // MARK: - Content
