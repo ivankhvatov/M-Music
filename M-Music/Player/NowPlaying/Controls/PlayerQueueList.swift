@@ -87,11 +87,16 @@ struct PlayerQueueList: View, Equatable {
     /// Which rows to warm as the list scrolls.
     @State private var prefetcher = ListPrefetcher()
     /// How many of the upcoming tracks the list holds: the first so many, and more as the scroll
-    /// gets near the last of them (see `rowAppeared`). A queue can be the whole library, and the
+    /// gets towards the last of them (see `takeOnRows`). A queue can be the whole library, and the
     /// list goes through every row it holds each time anything about the player changes — shown
     /// or not, as it stays mounted.
     @State private var rowLimit = rowPage
-    private static let rowPage = 200
+    private static let rowPage = 600
+    /// Taking on more rows holds the screen up for a moment, which in the middle of a scroll is
+    /// seen as a twitch. So they're taken on while the list is at rest, once it has come within
+    /// this many rows of the last one it holds...
+    private static let rowsAheadAtRest = 400
+    /// ...and during a scroll only when this few are left, so that it doesn't run out of rows.
     private static let rowsAheadOfEnd = 80
 
     var body: some View {
@@ -143,6 +148,9 @@ struct PlayerQueueList: View, Equatable {
             .onAppResume {
                 let position = (player.currentIndex ?? -1) + 1 + lastSeen.index
                 warmThumbnails(at: ListPrefetcher.plan(from: position, count: player.queue.count))
+            }
+            .onScrollPhaseChange { _, phase in
+                if phase == .idle { takeOnRows(within: Self.rowsAheadAtRest) }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -609,18 +617,23 @@ struct PlayerQueueList: View, Equatable {
         }
     }
 
-    /// A row scrolled into view. Near the last row the list holds, with more of the queue behind
-    /// it, the next ones are taken on; and every few rows (see `ListPrefetcher`), the thumbnails
-    /// ahead are warmed.
+    /// A row scrolled into view. Every few rows (see `ListPrefetcher`), the thumbnails ahead are
+    /// warmed.
     private func rowAppeared(at index: Int) {
         lastSeen.index = index
-        let count = displayedUpcoming.count
-        if count == rowLimit, index >= count - Self.rowsAheadOfEnd { rowLimit += Self.rowPage }
+        takeOnRows(within: Self.rowsAheadOfEnd)
         // By the row's place in the whole queue, so that skipping on warms ahead as scrolling does.
         let position = (player.currentIndex ?? -1) + 1 + index
         if let positions = prefetcher.rows(appearing: position, of: player.queue.count) {
             warmThumbnails(at: positions)
         }
+    }
+
+    /// Takes on the next rows, if the row last seen is within `ahead` of the last one the list
+    /// holds and there's more of the queue behind that.
+    private func takeOnRows(within ahead: Int) {
+        guard displayedUpcoming.count == rowLimit, lastSeen.index >= rowLimit - ahead else { return }
+        rowLimit += Self.rowPage
     }
 
     /// Warms the thumbnails of the songs at `positions` in the queue — rows have appeared near
