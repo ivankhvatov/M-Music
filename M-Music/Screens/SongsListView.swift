@@ -65,12 +65,12 @@ struct SongsListView: View {
     /// Not `@ObservedObject`: this view only ever calls a method on it (`play(_:)` below), never
     /// reads a `@Published` property in `body` — observing it would re-run this view's full
     /// filter+sort over the entire library on every playback tick. The list watches for the playing
-    /// song itself (`SongTableController`).
+    /// song itself (`NativeList`).
     private let player = PlayerManager.shared
     /// None of these three is `@ObservedObject`: observing them re-ran this whole body — over
     /// the entire library — on every download progress tick, connectivity change or star. The
     /// screen reacts through the `.onReceive`s below, and the list watches what its rows show
-    /// (`SongTableController`).
+    /// (`NativeList`).
     private let starStore = StarStore.shared
     private let downloads = DownloadStore.shared
     private let networkMonitor = NetworkMonitor.shared
@@ -124,9 +124,8 @@ struct SongsListView: View {
     @State private var prefetcher = ListPrefetcher()
     /// Sorts/filters off the main actor — see `OffMainDeriver`.
     @State private var deriver = OffMainDeriver()
-    /// The song the "Add to playlist" sheet is open for, and what went wrong adding it.
+    /// The song the "Add to playlist" sheet is open for.
     @State private var songToAdd: Child?
-    @State private var addError: String?
 
     var body: some View {
         Group {
@@ -151,29 +150,12 @@ struct SongsListView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                // UIKit's list rather than SwiftUI's — see `SongTable`.
-                SongTable(
-                    songs: displayedSongs,
-                    header: { actionButtons },
-                    onRowAppear: { warmAhead(row: $0) },
-                    onSelect: { play($0) },
-                    onRefresh: { await performRefresh(force: true) },
-                    onAddToPlaylist: { songToAdd = $0 }
-                )
-                .ignoresSafeArea()
+                // UIKit's list rather than SwiftUI's — see `NativeList`.
+                songsList
+                    .ignoresSafeArea()
             }
         }
-        .sheet(item: $songToAdd) { song in
-            AddToPlaylistSheet(song: song) { playlist in addToPlaylist(song, playlist) }
-        }
-        .alert("Couldn't add the song to the playlist", isPresented: Binding(
-            get: { addError != nil },
-            set: { if !$0 { addError = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(addError ?? "")
-        }
+        .addToPlaylistSheet(for: $songToAdd)
         .onAppResume { warm(ListPrefetcher.plan(from: lastSeen.index, count: displayedSongs.count)) }
         .navigationTitle("Songs")
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
@@ -224,6 +206,24 @@ struct SongsListView: View {
         let queue = playableSongs
         guard !queue.isEmpty else { return }
         player.playShuffled(queue: queue, origin: .songs)
+    }
+
+    private var songsList: some View {
+        NativeList(
+            items: displayedSongs,
+            id: { $0.id.raw },
+            row: { song in
+                .song(SongRows.content(
+                    for: song, displayScale: displayScale,
+                    isPlaying: player.currentTrack?.id == song.id
+                ))
+            },
+            above: [NativeListView(id: "buttons", view: AnyView(actionButtons))],
+            onRowAppear: { warmAhead(row: $0) },
+            onSelect: { play($0) },
+            onRefresh: { await performRefresh(force: true) },
+            menu: { song in SongRows.menu(for: song, addToPlaylist: { songToAdd = song }) }
+        )
     }
 
     /// Same look as `ArtistAlbumsView.actionButtons`: two capsules sharing the row's width. They
@@ -313,18 +313,6 @@ struct SongsListView: View {
         guard displayedSongs.indices.contains(index) else { return }
         lastSeen.index = index
         if let rows = prefetcher.rows(appearing: index, of: displayedSongs.count) { warm(rows) }
-    }
-
-    /// Adds to the end of the playlist, after the sheet has closed — so a failure (offline, say) is
-    /// reported here.
-    private func addToPlaylist(_ song: Child, _ playlist: PlaylistSummary) {
-        Task {
-            do {
-                try await PlaylistEditor.add(song, to: playlist)
-            } catch {
-                addError = error.localizedDescription
-            }
-        }
     }
 
     private func warm(_ rows: [Int]) {
