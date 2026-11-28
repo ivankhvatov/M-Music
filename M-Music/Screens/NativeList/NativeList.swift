@@ -111,6 +111,8 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
     private var isDeleting = false
     /// The row whose screen is open and zoomed out of its artwork.
     private var zoomed: String?
+    /// The list has come all the way onto the screen, and hasn't started to leave it.
+    private var isOnScreen = false
     private lazy var underlay = UIView()
 
     /// The views marking what's playing, each moved to whichever cell shows it.
@@ -140,8 +142,19 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        isOnScreen = true
         zoomed = nil
         for case let cell as MediaRowCell in collectionView.visibleCells { cell.removeZoomSource() }
+        // Nothing stays marked on a list that's back. A swipe back while the row's screen is still
+        // opening leaves it to this: the animation that was to clear the mark never runs.
+        for path in collectionView.indexPathsForSelectedItems ?? [] {
+            collectionView.deselectItem(at: path, animated: animated)
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        isOnScreen = false
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -497,10 +510,12 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
             for path in paths { collectionView?.deselectItem(at: path, animated: animated) }
         }
         guard let coordinator = transitionCoordinator else { return deselect() }
-        coordinator.animate(alongsideTransition: { _ in deselect() }) { [collectionView] context in
-            // A swipe back that was let go: the row is marked again.
-            guard context.isCancelled else { return }
-            for path in paths { collectionView?.selectItem(at: path, animated: false, scrollPosition: []) }
+        coordinator.animate(alongsideTransition: { _ in deselect() }) { [weak self] context in
+            // A swipe back that was let go, which takes the list away again: the row is marked again.
+            // A swipe back that cuts the opening short is reported as cancelled too — it's the
+            // opening that was — but there the list has come to stay.
+            guard context.isCancelled, let self, !isOnScreen else { return }
+            for path in paths { collectionView.selectItem(at: path, animated: false, scrollPosition: []) }
         }
     }
 
