@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 struct PlaylistView: View {
     let playlist: PlaylistSummary
@@ -65,9 +66,8 @@ struct PlaylistView: View {
     @State private var lastSeen = LastSeenIndex()
     /// Which rows to warm as the list scrolls.
     @State private var prefetcher = ListPrefetcher()
-
-    /// Point size artwork renders at in a song row — mirrors `SongsListView.rowArtworkSize`.
-    private let rowArtworkSize: CGFloat = ImageCache.RowArtwork.song
+    /// The song a row's menu opened the "Add to playlist" sheet for.
+    @State private var songToAdd: Child?
 
     /// `init` runs for every `PlaylistView(...)` a list constructs — one per realized row/card,
     /// on every parent re-render — and `darkened()` goes through `UIColor`'s HSB bridge, so the
@@ -96,6 +96,7 @@ struct PlaylistView: View {
             let songs = visibleSongs
             warm(ListPrefetcher.plan(from: lastSeen.index, count: songs.count), in: songs)
         }
+        .addToPlaylistSheet(for: $songToAdd)
         .sheet(isPresented: $showingAddToPlaylist) {
             AddAlbumToPlaylistSheet(songs: songs) { songsToAdd, target in
                 addToPlaylist(songsToAdd, target)
@@ -139,31 +140,83 @@ struct PlaylistView: View {
         }
     }
 
+    /// UIKit's list rather than SwiftUI's — see `NativeList`.
     var playlistList: some View {
-        List {
-            VStack(alignment: .leading) {
-                playlistHeader()
+        // Once for the whole update: it numbers and filters every song.
+        let songs = visibleSongs
+        return NativeList(
+            items: isLoadingSongs || loadError != nil ? [] : songs,
+            id: \.instanceID,
+            row: { row(for: $0, in: songs) },
+            style: NativeListStyle(background: UIColor(darkenedBackgroundColor), bouncesWhenShort: false),
+            above: [hosted("header", playlistHeader())] + loadingState(),
+            below: [hosted(
+                "footer", playlistFooter(), insets: EdgeInsets(top: 2, leading: 16, bottom: 16, trailing: 16)
+            )],
+            onRowAppear: { index in
+                lastSeen.index = index
+                if let rows = prefetcher.rows(appearing: index, of: songs.count) { warm(rows, in: songs) }
+            },
+            onSelect: { track in
+                guard let index = songs.firstIndex(where: { $0.instanceID == track.instanceID }) else { return }
+                playTrack(at: index)
+            },
+            menu: { track in
+                SongRows.menu(
+                    for: track, addToPlaylist: { songToAdd = track },
+                    removeFromPlaylist: { removeFromPlaylist(track) }
+                )
             }
-            .listRowSeparator(.hidden)
-            .listRowBackground(darkenedBackgroundColor)
-
-            trackListSection()
-
-            playlistFooter()
-                .listRowSeparator(.hidden)
-                .listRowBackground(darkenedBackgroundColor)
-                .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 16, trailing: 16))
-        }
-        .listStyle(.plain)
-        .reportsScrollActivity()
-        .scrollContentBackground(.hidden)
-        .background(darkenedBackgroundColor.ignoresSafeArea())
-        .scrollBounceBehavior(.basedOnSize)
+        )
+        .ignoresSafeArea()
         .toolbar {
             downloadButton
             moreButton
         }
         .tint(.primary)
+    }
+
+    private func row(for track: Child, in songs: [Child]) -> NativeRow {
+        .song(SongRows.content(
+            for: track, displayScale: displayScale,
+            // Only while the queue was started from this playlist, or from somewhere that doesn't say.
+            isPlaying: SongRows.isCurrent(track) && player.queueOrigin.includesPlaylist(playlist.id.raw),
+            layout: .playlist(
+                isFirst: track.instanceID == songs.first?.instanceID,
+                isLast: track.instanceID == songs.last?.instanceID
+            )
+        ))
+    }
+
+    /// A row of the screen's own: by default with the room a `List` row had round it, and never
+    /// lower than one.
+    private func hosted(_ id: String, _ view: some View, insets: EdgeInsets? = nil) -> NativeListView {
+        NativeListView(
+            id: id, insets: insets ?? EdgeInsets(top: 15, leading: 16, bottom: 15, trailing: 16),
+            minHeight: 52, view: AnyView(view.tint(.primary))
+        )
+    }
+
+    /// What stands where the songs go while there are none to show.
+    private func loadingState() -> [NativeListView] {
+        if isLoadingSongs {
+            return [hosted(
+                "loading",
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+            )]
+        }
+        guard let loadError else { return [] }
+        return [hosted(
+            "error",
+            Text(loadError)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
+                .padding(.vertical, 24)
+        )]
     }
 
     /// Stale-while-revalidate: shows this playlist's cached songs immediately (no spinner) if
@@ -195,54 +248,7 @@ struct PlaylistView: View {
         }
     }
 
-    @ViewBuilder
-    func trackListSection() -> some View {
-        if isLoadingSongs {
-            ProgressView()
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-                .listRowSeparator(.hidden)
-                .listRowBackground(darkenedBackgroundColor)
-        } else if let loadError {
-            Text(loadError)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
-                .padding(.vertical, 24)
-                .listRowSeparator(.hidden)
-                .listRowBackground(darkenedBackgroundColor)
-        } else {
-            // Not a single row holding a hand-stacked `VStack` of all songs (which is how
-            // `AlbumView.trackList` does it): that shape ties every separator's vertical
-            // position to the cumulative height of every row above it, and `SongRow`'s
-            // text-driven heights routinely don't sum to a whole number of physical pixels —
-            // the hairline then straddles two pixel rows and gets antialiased into a fainter,
-            // uneven line, or effectively disappears, differently per row and per rebuild. One
-            // real `List` row per song sidesteps that: each row (and its separator overlay) is
-            // laid out from its own height alone.
-            trackList()
-        }
-    }
-
-    /// Matches the leading edge of a `SongRow`'s title: the artwork's frame width plus its
-    /// spacing to the title (mirrors `AlbumView.trackTitleLeadingInset`, adjusted for `SongRow`'s
-    /// wider artwork in place of `TrackRow`'s track-number column).
-    private var trackTitleLeadingInset: CGFloat { rowArtworkSize + 12 }
-
-    /// One real `List` row per song. The top/bottom boundary rules are overlays on the
-    /// first/last row rather than separator rows of their own — a `List` row is never shorter
-    /// than the system's default minimum row height, so a standalone row holding only a hairline
-    /// renders as a mostly-empty ~44pt row, not a thin rule.
-    ///
-    /// Every row's own insets are otherwise zero (see the fix for the previous "large top
-    /// padding" bug), so the first/last row additionally get a bit of extra top/bottom inset
-    /// here — deliberately, rather than relying on whatever default row inset a single
-    /// `AlbumView`-style row would have picked up — to keep the action buttons and footer from
-    /// sitting flush against the tracklist's boundary rules.
     /// `songs`, minus any "Show unavailable in playlists" would hide (offline + not downloaded).
-    /// Feeds `trackList()`'s `ForEach` directly — see `AlbumView.visibleSongs`'s identical doc
-    /// comment for why a hidden track must never be constructed at all.
     private var visibleSongs: [Child] {
         let numbered = numberedSongs
         guard !networkMonitor.isOnline, !showUnavailableInPlaylists else { return numbered }
@@ -265,69 +271,12 @@ struct PlaylistView: View {
         }
     }
 
-    func trackList() -> some View {
-        // Hoisted rather than reading the `visibleSongs` computed property (which filters the
-        // whole `songs` array) again below for the row-count checks — see
-        // `AlbumView.trackList()`'s identical comment.
-        let visibleSongs = self.visibleSongs
-        return ForEach(Array(visibleSongs.enumerated()), id: \.element.instanceID) { index, track in
-            Button {
-                playTrack(at: index)
-            } label: {
-                SongRow(
-                    track: track, rowArtworkSize: rowArtworkSize, displayScale: displayScale,
-                    playlistId: playlist.id.raw,
-                    onRemoveFromPlaylist: { removeFromPlaylist(track) },
-                    showsGoToActions: true, showsAddToPlaylist: true
-                )
-                    .padding(.vertical, 8)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!(networkMonitor.isOnline || downloads.isDownloaded(track.id.raw)))
-            .onAppear {
-                lastSeen.index = index
-                if let rows = prefetcher.rows(appearing: index, of: visibleSongs.count) { warm(rows, in: visibleSongs) }
-            }
-            .listRowSeparator(.hidden)
-            .listRowBackground(darkenedBackgroundColor)
-            .listRowInsets(EdgeInsets(
-                top: index == 0 ? 12 : 0,
-                leading: 16,
-                bottom: index == visibleSongs.count - 1 ? 12 : 0,
-                trailing: 16
-            ))
-            .overlay(alignment: .top) {
-                if index == 0 {
-                    trackSeparator()
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if index < visibleSongs.count - 1 {
-                    trackSeparator()
-                        .padding(.leading, trackTitleLeadingInset)
-                } else {
-                    trackSeparator()
-                }
-            }
-        }
-    }
-
     /// Warms the thumbnails of `rows` — rows scrolled into view near them, or the app resumed.
     private func warm(_ rows: [Int], in songs: [Child]) {
         let scale = displayScale
         let requests = rows.map { ArtworkRequest.songRow(ListArtwork.shared.artworkId(for: songs[$0]), scale: scale) }
         guard !requests.isEmpty else { return }
         Task { await ImageWarmer.shared.warmAhead(requests, source: "playlist.songs") }
-    }
-
-    /// See `AlbumView.trackSeparator`'s doc comment for why this is a fixed-height rule rather
-    /// than a plain `Divider()`.
-    private func trackSeparator() -> some View {
-        Rectangle()
-            .fill(Color.secondary.opacity(0.75))
-            .frame(height: 1 / displayScale)
-            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// See `AlbumView.playableSongs`'s identical doc comment.
