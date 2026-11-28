@@ -1,7 +1,7 @@
 import Foundation
 
 /// One match in the library search: an artist, an album, a playlist or a song.
-enum SearchItem: Identifiable, Sendable {
+enum SearchItem: Identifiable, Equatable, Sendable {
     case artist(ArtistID3)
     case album(AlbumID3)
     case playlist(PlaylistSummary)
