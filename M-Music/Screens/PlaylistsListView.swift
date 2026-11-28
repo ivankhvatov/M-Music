@@ -58,6 +58,8 @@ struct PlaylistsListView: View {
     @State private var hasLoadedOnce = false
 
     @State private var isCreatingPlaylist = false
+    /// The playlist whose screen is open from the list.
+    @State private var route: PlaylistSummary?
 
     @AppStorage("library.playlistsDisplayStyle") private var displayStyleStorage = LibraryDisplayStyle.grid.storageKey
     @AppStorage("playlistsList.sortField") private var sortFieldStorage = PlaylistSortField.name.storageKey
@@ -134,6 +136,9 @@ struct PlaylistsListView: View {
             }
         }
         .refreshable { await performRefresh() }
+        .navigationDestination(item: $route) { playlist in
+            LazyDestination { PlaylistView(playlist: playlist, zoomNamespace: playlistZoomNamespace) }
+        }
         .onAppResume {
             warm(ListPrefetcher.plan(from: lastSeen.index, count: displayedPlaylists.count, window: prefetchWindow))
         }
@@ -180,23 +185,25 @@ struct PlaylistsListView: View {
         .padding(.vertical, 16)
     }
 
+    /// UIKit's list rather than SwiftUI's — see `NativeList`.
     private var playlistsList: some View {
-        List {
-            ForEach(displayedPlaylists) { playlist in
-                NavigationLink(destination: LazyDestination { PlaylistView(playlist: playlist, zoomNamespace: playlistZoomNamespace) }) {
-                    PlaylistRow(playlist: playlist, zoomNamespace: playlistZoomNamespace, displayScale: displayScale)
-                }
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                .disabled(!isAvailable(playlist))
-                .onAppear { warmAhead(after: playlist) }
-            }
-        }
-        .listStyle(.plain)
-        .reportsScrollActivity()
+        NativeList(
+            items: displayedPlaylists,
+            id: { $0.id.raw },
+            row: { playlist in
+                var row = MediaRows.playlist(playlist, displayScale: displayScale)
+                row.zoom = ZoomSource(id: playlist.id, namespace: playlistZoomNamespace)
+                return .media(row)
+            },
+            onRowAppear: { warmAhead(row: $0) },
+            onSelect: { route = $0 },
+            onRefresh: { await performRefresh() }
+        )
+        .ignoresSafeArea()
     }
 
-    /// Same expression `PlaylistCardView`/`PlaylistRow` compute internally for their own dimming
-    /// — this is the only way to also `.disabled(...)` the `NavigationLink` they're the label of.
+    /// Same expression `PlaylistCardView` computes internally for its own dimming — this is the
+    /// only way to also `.disabled(...)` the `NavigationLink` it's the label of.
     private func isAvailable(_ playlist: PlaylistSummary) -> Bool {
         guard !networkMonitor.isOnline else { return true }
         let songIds = libraryCacheStatus.songIds(forPlaylist: playlist.id.raw) ?? []
@@ -277,11 +284,16 @@ struct PlaylistsListView: View {
         }
     }
 
-    /// A row or card scrolled into view: warm the ones ahead of it, so a fast scroll finds them
-    /// ready.
+    /// A card scrolled into view: warm the ones ahead of it, so a fast scroll finds them ready.
     private func warmAhead(after playlist: PlaylistSummary) {
         guard let index = rowPositions.position(of: playlist.id.raw),
               displayedPlaylists.indices.contains(index), displayedPlaylists[index].id == playlist.id else { return }
+        warmAhead(row: index)
+    }
+
+    /// The same for the item at `index`, which is all the list's rows have to say.
+    private func warmAhead(row index: Int) {
+        guard displayedPlaylists.indices.contains(index) else { return }
         lastSeen.index = index
         if let items = prefetcher.rows(appearing: index, of: displayedPlaylists.count, window: prefetchWindow) {
             warm(items)
@@ -390,18 +402,11 @@ enum PlaylistOrdering {
     }
 }
 
-/// A single row for the "List"-style playlists browse — rounded-corner artwork on the leading
-/// edge (mirrors `PlaylistCardView.artwork`, but fit rather than cropped to a square — see
-/// `artwork` below), name/creator stacked next to it (mirrors `ArtistsListView.ArtistRow`, which
-/// uses a circular artwork with just a title).
+/// A playlist's row in the sheets that add to one: rounded-corner artwork on the leading edge
+/// (mirrors `PlaylistCardView.artwork`, but fit rather than cropped to a square — see `artwork`
+/// below), name and creator stacked next to it, as the playlists list shows them (`MediaRowCell`).
 struct PlaylistRow: View {
     let playlist: PlaylistSummary
-    var zoomNamespace: Namespace.ID? = nil
-    /// Replaces the creator line — the search screen puts the item type there.
-    var subtitle: String? = nil
-    /// Whether the row gets the playlist's own screen ready while it's on screen (its full-size
-    /// cover, and the images of its first songs). Not for a row that only picks a playlist.
-    var preparesPlaylistScreen = true
 
     /// Computed once, in `init` — not via `.task` — so an already-cached cover (e.g. already
     /// fetched by this same row earlier) renders on the very first frame instead of flashing the
@@ -410,13 +415,10 @@ struct PlaylistRow: View {
     /// Requested downscaled to this row's own size (like `SongRow`), not the full original the
     /// grid card and `PlaylistView` both request — a screen full of list rows fetching and
     /// decoding full-size covers just to show them at `rowArtworkSize` is wasted bandwidth and
-    /// memory. That does mean this doesn't share `PlaylistView`'s cache entry the way the grid
-    /// card does — `.task` below separately prefetches the full-size cover in the background so
-    /// opening `PlaylistView` from this row is still lag-free, without paying full-size decode
-    /// cost for the row itself.
+    /// memory.
     @State private var artworkURL: URL?
 
-    private let rowArtworkSize: CGFloat
+    private let rowArtworkSize = ImageCache.RowArtwork.playlist
     private let artworkCornerRadius: CGFloat = 4
     @Environment(\.displayScale) private var environmentDisplayScale
 
@@ -424,13 +426,9 @@ struct PlaylistRow: View {
     @ObservedObject private var libraryCacheStatus = LibraryCacheStatus.shared
     @ObservedObject private var networkMonitor = NetworkMonitor.shared
 
-    init(playlist: PlaylistSummary, zoomNamespace: Namespace.ID? = nil, subtitle: String? = nil, artworkSize: CGFloat = ImageCache.RowArtwork.playlist, preparesPlaylistScreen: Bool = true, displayScale: CGFloat) {
+    init(playlist: PlaylistSummary, displayScale: CGFloat) {
         self.playlist = playlist
-        self.rowArtworkSize = artworkSize
-        self.subtitle = subtitle
-        self.zoomNamespace = zoomNamespace
-        self.preparesPlaylistScreen = preparesPlaylistScreen
-        _artworkURL = State(initialValue: ArtworkRequest.playlistRow(playlist.coverArt ?? playlist.id.raw, scale: displayScale, points: artworkSize).url)
+        _artworkURL = State(initialValue: ArtworkRequest.playlistRow(playlist.coverArt ?? playlist.id.raw, scale: displayScale).url)
     }
 
     var body: some View {
@@ -441,30 +439,16 @@ struct PlaylistRow: View {
                 Text(playlist.name)
                     .font(.system(size: 18))
                     .lineLimit(1)
-                Group {
-                    if let subtitle {
-                        Text(verbatim: subtitle)
-                    } else {
-                        Text(playlist.owner ?? "Unknown Creator")
-                    }
-                }
-                .font(.system(size: 14))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+                Text(playlist.owner ?? "Unknown Creator")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         }
         .dimmedIfUnavailable(isAvailable)
-        // Once the row has stayed on screen a moment — so not for the ones flung past — the
-        // playlist screen's large cover (and first songs' thumbnails) are readied, so it opens
-        // with its images — see `ImageWarmer`. Keyed to `playlist.id` so scrolling this row's
-        // cell to a different playlist (cell reuse) cancels the stale one.
-        .task(id: playlist.id) {
-            guard preparesPlaylistScreen else { return }
-            await ImageWarmer.shared.warmPlaylist(id: playlist.id.raw, artworkId: playlist.coverArt ?? playlist.id.raw)
-        }
         // See `PlaylistCardView`: `artworkURL` was resolved once, for the artwork it had then.
         .onChange(of: playlist.coverArt) {
-            artworkURL = ArtworkRequest.playlistRow(playlist.coverArt ?? playlist.id.raw, scale: environmentDisplayScale, points: rowArtworkSize).url
+            artworkURL = ArtworkRequest.playlistRow(playlist.coverArt ?? playlist.id.raw, scale: environmentDisplayScale).url
         }
     }
 
@@ -475,13 +459,12 @@ struct PlaylistRow: View {
         return songIds.contains { downloads.isDownloaded($0) }
     }
 
-    @ViewBuilder
     private var artwork: some View {
         // `.fit`, not `.fill` — a non-square cover keeps its own aspect ratio (its longer side
         // matching `rowArtworkSize`) instead of being cropped to fill a square, and the rounded
         // corners/outline below clip and trace its own resulting bounds rather than a fixed
         // square container.
-        let image = CachedAsyncImage(url: artworkURL) { image in
+        CachedAsyncImage(url: artworkURL) { image in
             image
                 .resizable()
                 .aspectRatio(contentMode: .fit)
@@ -500,12 +483,6 @@ struct PlaylistRow: View {
                 }
         }
         .frame(width: rowArtworkSize, height: rowArtworkSize)
-
-        if let zoomNamespace {
-            image.matchedTransitionSource(id: playlist.id, in: zoomNamespace)
-        } else {
-            image
-        }
     }
 }
 

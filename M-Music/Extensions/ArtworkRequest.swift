@@ -36,7 +36,7 @@ struct ArtworkRequest: Hashable, Codable, Sendable {
         ArtworkRequest(id: artworkId, size: coverSize, maxPixelSize: ImageCache.cardMaxPixelSize)
     }
 
-    /// A list row (`AlbumsListView.AlbumRow`): the server's row-sized thumbnail.
+    /// An album list's row: the server's row-sized thumbnail.
     static func albumRow(_ artworkId: String, scale: CGFloat, points: CGFloat = ImageCache.RowArtwork.album) -> ArtworkRequest {
         ArtworkRequest(
             id: artworkId,
