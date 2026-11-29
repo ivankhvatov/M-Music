@@ -144,6 +144,14 @@ extension ColorPoints {
         )
     }
 
+    /// Whether each point has the colour `other`'s has, wherever the points are.
+    func hasSameColors(as other: ColorPoints) -> Bool {
+        point0.color == other.point0.color && point1.color == other.point1.color
+            && point2.color == other.point2.color && point3.color == other.point3.color
+            && point4.color == other.point4.color && point5.color == other.point5.color
+            && point6.color == other.point6.color && point7.color == other.point7.color
+    }
+
     func colored(colors: [Color]) -> ColorPoints {
         ColorPoints(
             point0: ColorPoint(position: point0.position, color: colors[safe: 0] ?? .black.opacity(0)),

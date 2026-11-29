@@ -89,6 +89,7 @@ struct ExpandableNowPlaying: View {
             }
             .onDisappear {
                 guard PlayerPresentation.shared.expandHandlerOwner == instanceID else { return }
+                PlayerPresentation.shared.isSettledExpanded = false
                 PlayerPresentation.shared.expandHandler = nil
                 PlayerPresentation.shared.collapseHandler = nil
                 PlayerPresentation.shared.expandHandlerOwner = nil
@@ -105,6 +106,14 @@ struct ExpandableNowPlaying: View {
                 let new = ExpandPhase(progress: value)
                 guard $phase.wrappedValue != new else { return }
                 $phase.wrappedValue = new
+            }
+            .onChange(of: isFullyExpanded && expanded, initial: true) { _, isSettled in
+                PlayerPresentation.shared.isSettledExpanded = isSettled
+                // So that the lyrics are there by the time their button is pressed, whichever
+                // song has come on since the player was last open. Does nothing if they are.
+                if isSettled, let track = PlayerManager.shared.currentTrack {
+                    Task { await LyricsLoader.shared.prefetch(track) }
+                }
             }
             .onChange(of: isFullyCollapsed) { _, isFullyCollapsed in
                 guard isFullyCollapsed else { return }
@@ -192,7 +201,11 @@ private extension ExpandableNowPlaying {
                 // filled it. Its content is faded by `chromeProgress` as before.
                 Color.clear
                     .overlay(alignment: .top) {
-                        RegularChrome(size: size, colors: colors, onCollapse: collapse, marqueesActive: marqueesActive, marqueeRestartToken: marqueeRestartToken, panel: $panel)
+                        UnchangedRegularChrome(
+                            chrome: RegularChrome(size: size, colors: colors, onCollapse: collapse, marqueesActive: marqueesActive, marqueeRestartToken: marqueeRestartToken, panel: $panel),
+                            panel: panel
+                        )
+                            .equatable()
                             .environment(\.playerButtonSymbolTransitions, expanded)
                             .frame(width: UIScreen.size.width, height: UIScreen.size.height)
                     }
@@ -466,6 +479,27 @@ private enum ExpandPhase: Equatable {
             self = .nearCollapsed
         }
     }
+}
+
+/// `RegularChrome` as the player hands it down, built again only when something it's given has
+/// changed (with `.equatable()`): a drag on the player moves it on every frame, and the whole of
+/// the chrome was built again each time. What the chrome holds and observes itself redraws it as
+/// ever. That's why the comparison is made out here and not by the chrome: a chrome that was
+/// `Equatable` itself didn't redraw all of itself for a change of its own state.
+private struct UnchangedRegularChrome: View, Equatable {
+    let chrome: RegularChrome
+    /// The panel's value as the player has it: the chrome's binding can't tell an old value from a
+    /// new one.
+    let panel: PlayerPanel
+
+    /// `onCollapse` is left out; it does the same whichever copy of the player made it.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.panel == rhs.panel && lhs.chrome.size == rhs.chrome.size && lhs.chrome.colors == rhs.chrome.colors
+            && lhs.chrome.marqueesActive == rhs.chrome.marqueesActive
+            && lhs.chrome.marqueeRestartToken == rhs.chrome.marqueeRestartToken
+    }
+
+    var body: some View { chrome }
 }
 
 private struct ProgressTracker: View, Animatable {

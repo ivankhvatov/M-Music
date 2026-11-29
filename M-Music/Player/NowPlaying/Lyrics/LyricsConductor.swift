@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import SwiftUI
 
 /// Loads the lyrics for the song that's playing, off the main actor: which song they're for, when
 /// the panel is up, fetching them and measuring their layout, and prefetching them while the
@@ -85,7 +86,7 @@ actor LyricsConductor {
         active = isActive
         if isActive {
             if let currentTrack {
-                await begin(currentTrack)
+                await begin(currentTrack, panelArriving: true)
             } else {
                 await model.setPhase(.unavailable)
             }
@@ -95,17 +96,24 @@ actor LyricsConductor {
         }
     }
 
+    /// How long a panel takes to come in: its move, and the moment it's given to be built before
+    /// that (see `RegularChrome.panelBinding`).
+    private static let panelArrival: Duration = .seconds(Animation.playerQueueAnimationDuration + 0.1)
+
     /// Gets the track's lyrics onto the screen: at once if they're already fetched, with a spinner
-    /// until they are if not.
-    private func begin(_ track: Child) async {
+    /// until they are if not. With `panelArriving`, lyrics that turn up while the panel is still
+    /// on its way in wait for it: building the lines stalled the move.
+    private func begin(_ track: Child, panelArriving: Bool = false) async {
         loadTask?.cancel()
         if let cached = await LyricsLoader.shared.cached(for: track) {
             await loaded(cached, trackID: track.id.raw)
             return
         }
         await model.setPhase(.loading)
+        let earliest = ContinuousClock.now + (panelArriving ? Self.panelArrival : .zero)
         loadTask = Task {
             let lyrics = await LyricsLoader.shared.lyrics(for: track)
+            try? await Task.sleep(until: earliest, clock: .continuous)
             guard !Task.isCancelled else { return }
             await self.loaded(lyrics, trackID: track.id.raw)
         }

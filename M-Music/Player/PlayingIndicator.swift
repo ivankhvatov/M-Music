@@ -7,6 +7,11 @@ struct PlayingIndicator: View {
     var color: Color = .secondary
 
     @State private var animate = false
+    private let presentation = PlayerPresentation.shared
+
+    /// Not while the expanded player covers the screen: the bars were animated out of sight, on
+    /// every frame, under all of the player's own animations.
+    private var animates: Bool { isPlaying && !presentation.isSettledExpanded }
 
     private let bars: [(min: CGFloat, max: CGFloat, duration: Double)] = [
         (4, 13, 0.45),
@@ -30,8 +35,8 @@ struct PlayingIndicator: View {
             }
         }
         .frame(width: 20, height: 18, alignment: .bottom)
-        .onAppear { animate = isPlaying }
-        .onChange(of: isPlaying) { _, newValue in
+        .onAppear { animate = animates }
+        .onChange(of: animates) { _, newValue in
             animate = newValue
         }
     }

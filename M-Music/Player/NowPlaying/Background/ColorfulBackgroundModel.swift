@@ -14,6 +14,9 @@ final class ColorfulBackgroundModel {
     /// the view is what actually ends its animation (see there).
     private(set) var generation = 0
 
+    /// Kept here, as the gradient view itself is rebuilt on every frame of the drift.
+    @ObservationIgnored let sampler = GradientSampler()
+
     private var colors: [Color] = []
     /// Whether the drift is running — from `start()` until `stop()`.
     private var isActive = false
@@ -72,6 +75,8 @@ final class ColorfulBackgroundModel {
         isActive = false
         animationTimerCancellable?.cancel()
         animationTimerCancellable = nil
+        // The frozen position is drawn exactly, not the one last sampled.
+        sampler.reset()
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {

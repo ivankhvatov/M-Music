@@ -3,12 +3,15 @@ import SwiftUI
 /// The button rows of the expanded Now Playing screen — transport (with star and AirPlay), then
 /// lyrics/more/queue — spread evenly through the space below the scrubber. The title, artist and
 /// scrubber above them are `PlayerTrackInfo`, hosted by `RegularChrome`.
-struct PlayerControls: View {
+struct PlayerControls: View, Equatable {
     @ObservedObject private var player = PlayerManager.shared
     /// What the player shows in place of the big artwork (toggled by the bottom row). With the queue
     /// or lyrics showing, the rows shrink to their natural height, leaving the rest of the space
     /// to the panel above.
     @Binding var panel: PlayerPanel
+    /// `panel`'s value as the parent has it, for `==` below: the binding itself can't tell an old
+    /// value from a new one.
+    var shownPanel: PlayerPanel
     /// The height of the gaps between the scrubber, the transport row and the bottom row as they
     /// are without the queue, where the two spacers share out whatever room is left. Measured then
     /// and held fixed while the queue shows — where the rows are otherwise pushed to their natural
@@ -16,6 +19,13 @@ struct PlayerControls: View {
     @State private var restGap: CGFloat = 0
 
     private var isCompact: Bool { panel != .artwork }
+
+    /// With `.equatable()` at the call site, the rows are rebuilt when the panel changes, not on
+    /// every frame of the move that follows, while the reader around them runs for each new size.
+    /// What the view observes still redraws it.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.shownPanel == rhs.shownPanel
+    }
 
     var body: some View {
         // Fills whatever `RegularChrome` leaves below the track info; the two equal spacers make

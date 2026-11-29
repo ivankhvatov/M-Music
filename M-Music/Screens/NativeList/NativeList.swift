@@ -104,6 +104,8 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
     private var belowIDs: [String] = []
     private var hasTitle = false
     private var displayScale: CGFloat = 0
+    /// The most rows that are added to a list on screen; more, and it's built afresh.
+    private let rowsAddedAtMost = 500
     private var dataSource: UICollectionViewDiffableDataSource<Part, String>?
     private var subscriptions: Set<AnyCancellable> = []
     private var contentSizeObservation: NSKeyValueObservation?
@@ -226,6 +228,13 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
         }
         let animates = isDeleting && ids.count == self.ids.count - 1 && view.window != nil
         isDeleting = false
+        // Rows that arrive on a screen already showing its views above or below them, or such a
+        // view that comes or goes, are added to what's there. Building the list afresh built those
+        // views again too, and started their loading over, while the screen was still opening.
+        // Rows that change or move are laid out afresh, as are very many arriving at once.
+        let adds = !rescaled && hasTitle == self.hasTitle
+            && !(self.aboveIDs.isEmpty && self.belowIDs.isEmpty)
+            && (ids == self.ids || self.ids.isEmpty && ids.count <= rowsAddedAtMost)
         items = list.items
         self.ids = ids
         positions = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
@@ -245,6 +254,8 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
         snapshot.appendItems(belowIDs, toSection: .below)
         if animates {
             dataSource?.apply(snapshot, animatingDifferences: true)
+        } else if adds {
+            dataSource?.apply(snapshot, animatingDifferences: false)
         } else {
             dataSource?.applySnapshotUsingReloadData(snapshot)
         }

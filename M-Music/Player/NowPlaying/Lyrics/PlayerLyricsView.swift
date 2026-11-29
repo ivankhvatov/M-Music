@@ -524,15 +524,19 @@ private struct LyricsFollower: View {
     private let model = LyricsModel.shared
     /// Observed for its changes only — a seek landing, or the exact position published at a pause.
     @ObservedObject private var playback = PlaybackProgress.shared
-    /// Observed, for the one thing: the player being up. Docked, nothing shows the lyrics.
+    /// Observed, for the one thing: the player being up and at rest. Docked, nothing shows the
+    /// lyrics; while something in the player moves, they're only moved when the position is
+    /// published.
     private let presentation = PlayerPresentation.shared
     /// Whether the song is advancing (see `PlayerManager.isAdvancingPublisher`).
     @State private var advancing = false
 
     var body: some View {
-        TimelineView(.animation(paused: !(advancing && !presentation.accessoryVisible))) { context in
+        TimelineView(.animation(paused: !(advancing && presentation.drawsEveryFrame))) { context in
             Color.clear
-                .onChange(of: context.date) { model.follow() }
+                .onChange(of: context.date) {
+                    model.follow()
+                }
         }
         .allowsHitTesting(false)
         .onAppear { model.follow() }

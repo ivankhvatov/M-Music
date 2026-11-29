@@ -71,6 +71,11 @@ struct RegularChrome: View {
         }
         // Parks the queue list, and unmounts the lyrics, once they've finished leaving.
         .onChange(of: panel) { scheduleRelease() }
+        // From the tap: what's shown changes then, though a panel that has to be built first
+        // starts to move a moment later.
+        .onChange(of: pendingPanel ?? panel) {
+            PlayerPresentation.shared.contentMoves(for: Animation.playerQueueAnimationDuration + 0.2)
+        }
     }
 
     /// Parks the queue list and unmounts the lyrics, whichever isn't what's showing, once they've
@@ -134,7 +139,7 @@ struct RegularChrome: View {
                             .frame(
                                 maxWidth: .infinity,
                                 minHeight: listHeight,
-                                maxHeight: queueListMaxHeight,
+                                maxHeight: listHeight,
                                 alignment: .top
                             )
                             // The panel takes its size at once; only its place and fade move. The
@@ -157,7 +162,8 @@ struct RegularChrome: View {
                 }
                 // Full width even while empty, or the clip would grow out from the center as the
                 // panel comes in and shrink back into it as it leaves.
-                .frame(maxWidth: .infinity, maxHeight: isCompact ? .infinity : 0, alignment: .top)
+                // The height is the layout's alone (`minHeight: 0`), never the panel's inside it.
+                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: isCompact ? .infinity : 0, alignment: .top)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                     // The final height, which layout reports as soon as a panel is toggled on;
                     // only ever grown, so a value read mid-animation can't shrink the panel.
@@ -177,26 +183,26 @@ struct RegularChrome: View {
                 // negative padding, after the mask: the frame — and so the mask — gets that much
                 // taller, the layout doesn't.
                 .padding(.bottom, isCompact ? -RegularNowPlayingLayout.scrubberBarInset : 0)
-                PlayerProgress(spacing: spacing)
-                PlayerControls(panel: panelBinding)
+                PlayerProgress()
+                PlayerControls(panel: panelBinding, shownPanel: pendingPanel ?? panel)
+                    .equatable()
             }
         }
     }
 
-    /// The height the queue list is laid out at: its final height, or none while parked.
+    /// The height the queue list is laid out at: its final height, or none while parked — offered
+    /// the whole panel area then, which the lyrics may be showing in, the hidden list would be
+    /// laid out at full height, and moved, every frame of every expand and collapse. Before the
+    /// panel's height has been measured — until the first panel of the launch is shown — a guess
+    /// at it, so that the list builds its rows while it's being got ready, and not on top of the
+    /// move that follows.
     private var listHeight: CGFloat {
-        parksQueueList ? 0 : panelHeight
+        if parksQueueList { return 0 }
+        return panelHeight > 0 ? panelHeight : size.height * Self.guessedPanelShare
     }
 
-    /// The most room the queue list is offered. While it's parked that's none, whatever else is
-    /// showing in the (then tall) panel area, such as the lyrics: offered the whole area, the
-    /// hidden list would be laid out at full height, and moved, every frame of every expand and
-    /// collapse. Not even while the panel's height is still unknown — the list would then be
-    /// resized to nothing as soon as it was, in the middle of the first toggle's animation.
-    private var queueListMaxHeight: CGFloat {
-        if parksQueueList { return 0 }
-        return listHeight > 0 ? listHeight : .infinity
-    }
+    /// Somewhat less than a panel's share of the screen's height.
+    private static let guessedPanelShare: CGFloat = 0.4
 
     /// What the controls' queue and lyrics buttons set. Normally that's `panel` itself; but if
     /// the panel being turned on isn't ready — the queue list isn't mounted yet (it's built
@@ -263,17 +269,21 @@ struct RegularChrome: View {
         }
     }
 
-    /// Replaces the panel showing with the other: it fades out, the other is put in its place
-    /// (out of sight, and without animation), and fades in.
+    /// Replaces the panel showing with the other: it fades out, the other is built and put in its
+    /// place (out of sight, and without animation), and fades in. Built only once nothing is
+    /// showing: during the fade-out, building it held the fade up.
     private func swapPanel(to newValue: PlayerPanel) {
-        prepare(newValue)
         pendingPanel = newValue
         let fadeOut = 0.15
         let fadeIn = 0.2
         swapTask = Task { @MainActor in
             withAnimation(.easeOut(duration: fadeOut)) { hidesPanel = true }
-            // The rest of the fade; the other panel is being built meanwhile.
             try? await Task.sleep(for: .seconds(fadeOut))
+            guard !Task.isCancelled else { return }
+            prepare(newValue)
+            // As long as a panel that isn't ready is given at the start of a move (see
+            // `panelBinding`).
+            try? await Task.sleep(for: .milliseconds(80))
             guard !Task.isCancelled else { return }
             var instant = Transaction()
             instant.disablesAnimations = true
@@ -339,7 +349,14 @@ struct RegularArtwork: View {
         }
         .padding(.top, NowPlayingLayout.safeAreaInsets.top)
         .padding(.bottom, NowPlayingLayout.safeAreaInsets.bottom)
+        // The grow or shrink below (not with the small artwork, which doesn't).
+        .onChange(of: player.isPlaying) {
+            if !isCompact { PlayerPresentation.shared.contentMoves(for: Self.playPauseDuration) }
+        }
     }
+
+    /// How long the artwork takes to grow or shrink: `.smooth`'s half second, and a frame or two.
+    private static let playPauseDuration: TimeInterval = 0.55
 
     /// The paused/playing shrink is expressed as this view's own size (fed into
     /// `matchedGeometryEffect`) rather than, as it was, a fixed-size box with inner padding —

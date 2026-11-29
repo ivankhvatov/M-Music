@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// The up-next list shown in the expanded player while the queue toggle is on: every track after
@@ -6,7 +7,9 @@ import SwiftUI
 /// The rows are a `QueueTable`'s. This view decides what it shows, step by step as the current
 /// track moves on, and makes the changes its rows ask for.
 struct PlayerQueueList: View, Equatable {
-    @ObservedObject private var player = PlayerManager.shared
+    private let player = PlayerManager.shared
+    /// What redraws the list when the player changes — see `PlayerQueueState`.
+    @ObservedObject private var queueState = PlayerQueueState.shared
     @Environment(\.displayScale) private var displayScale
 
     /// The current track moving (see `player.queueAdvance`) changes the list in two steps, which
@@ -296,5 +299,50 @@ struct PlayerQueueList: View, Equatable {
             return heldAdvance != nil && advance.chainID == fadingChainID ? advance.toIndex - advance.fromIndex : 0
         }
         return advance.id == releasedAdvanceID && advance.id != arrivedAdvanceID ? advance.fromIndex - advance.toIndex : 0
+    }
+}
+
+/// Announces the changes the up-next list draws: to the queue, and to how it's played. The list
+/// stays mounted while hidden and goes through every row it holds each time it's redrawn, so it
+/// doesn't follow the player's other changes — play and pause, buffering, the star — which came in
+/// the middle of the player's animations.
+@MainActor
+final class PlayerQueueState: ObservableObject {
+    static let shared = PlayerQueueState()
+
+    private var subscriptions: Set<AnyCancellable> = []
+    /// Whether the queue has changed since `refreshIfChanged()` last redrew the list.
+    private var hasChanged = false
+
+    private init() {
+        let player = PlayerManager.shared
+        // Each as it's about to change — like the player's own `objectWillChange`, and so within
+        // the animation the change is made in, if any — and not for the value there is to begin with.
+        Publishers.MergeMany(
+            player.$queue.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            player.$currentIndex.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            player.$isShuffled.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            player.$repeatMode.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            player.$queueSourceName.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            player.$queueAdvance.dropFirst().map { _ in () }.eraseToAnyPublisher()
+        )
+        .sink { [weak self] in
+            self?.hasChanged = true
+            self?.objectWillChange.send()
+        }
+        .store(in: &subscriptions)
+        // A change made just before the app left the screen can have its update dropped — see
+        // `PlayerManager`'s republishing on activation.
+        NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &subscriptions)
+    }
+
+    /// For the expand, like `PlayerManager.republishForExpandIfNeeded()`: redraws the list if the
+    /// queue has changed since the last time, in case it missed that while collapsed.
+    func refreshIfChanged() {
+        guard hasChanged else { return }
+        hasChanged = false
+        objectWillChange.send()
     }
 }

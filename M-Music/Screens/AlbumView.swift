@@ -578,17 +578,15 @@ struct AlbumView: View {
             image
                 .resizable()
                 .scaledToFit()
+                .largeCoverOutline(artworkFrameSize)
+                .background(CoverShadow())
         } placeholder: {
             Rectangle()
                 .fill(Color.secondary.opacity(0.2))
+                .largeCoverOutline(artworkFrameSize)
+                .shadow(color: .black.opacity(0.5), radius: 20)
         }
         .frame(width: artworkFrameSize.width, height: artworkFrameSize.height)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.secondary, lineWidth: 0.15)
-        )
-        .shadow(color: .black.opacity(0.5), radius: 20)
     }
 
     func albumDetails() -> Text {

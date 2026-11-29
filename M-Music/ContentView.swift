@@ -18,6 +18,27 @@ final class PlayerPresentation {
     /// Set to `false` the instant the expand animation starts, `true` the instant the collapse
     /// animation settles — see `ExpandableNowPlaying`.
     var accessoryVisible = true
+    /// Whether the player is fully expanded and at rest — not collapsed, morphing or being dragged.
+    var isSettledExpanded = false
+    /// Whether something inside the expanded player is on the move: a panel coming or going, the
+    /// artwork growing or shrinking.
+    private(set) var isContentMoving = false
+    @ObservationIgnored private var moveEnd: Task<Void, Never>?
+
+    /// Whether what draws on every frame (the scrubber, the lyrics' follower) should: during the
+    /// player's own animations, those frames came on top of the animation's.
+    var drawsEveryFrame: Bool { isSettledExpanded && !isContentMoving }
+
+    /// Something inside the expanded player starts to move, and will for `duration`.
+    func contentMoves(for duration: TimeInterval) {
+        isContentMoving = true
+        moveEnd?.cancel()
+        moveEnd = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled else { return }
+            self?.isContentMoving = false
+        }
+    }
     /// Bumped when a collapse starts, so the docked mini player's marquees begin from their start
     /// position, in step with the ones inside the collapsing pill that hands off to them.
     var accessoryMarqueeRestartToken = 0
