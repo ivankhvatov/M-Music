@@ -137,6 +137,11 @@ struct RegularChrome: View {
                                 maxHeight: queueListMaxHeight,
                                 alignment: .top
                             )
+                            // The panel takes its size at once; only its place and fade move. The
+                            // size was otherwise animated along with the button lighting up, and
+                            // the list resized and laid out again on every frame of its way in.
+                            .transaction { $0.animation = nil }
+                            .geometryGroup()
                             .panelPlacement(isShowing: panel == .queue, isFadedOut: hidesPanel)
                     }
                     if mountsLyrics || panel == .lyrics {
