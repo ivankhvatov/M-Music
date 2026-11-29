@@ -520,18 +520,8 @@ struct SongRow: View {
     let track: Child
     let rowArtworkSize: CGFloat
     let displayScale: CGFloat
-    /// Shows a drag-handle glyph in place of the download status and song menu — for the player's
-    /// queue list, where those don't apply.
-    let showsReorderHandle: Bool
-    /// Forwards the reorder handle's drag gesture up to `PlayerQueueList`, which owns the
-    /// dragged-row state and does the actual reordering.
-    var onReorderDragChanged: ((PanGesture.Value) -> Void)?
-    var onReorderDragEnded: (() -> Void)?
-    /// What tapping the row (not its handle) does, if it does anything: the queue list's rows play
-    /// from there. Rows in the lists are tapped through their own button, and leave this unset.
-    var onTap: (() -> Void)?
     /// Whether the artwork is darkened and gets the playing indicator while this is the track
-    /// that's playing. Not in the queue list, whose rows are what's still to play.
+    /// that's playing.
     var showsPlayingIndicator = true
     /// The playlist whose tracklist this row is in, if any — see `SongNowPlayingOverlay`.
     var playlistId: String?
@@ -564,10 +554,6 @@ struct SongRow: View {
         track: Child,
         rowArtworkSize: CGFloat,
         displayScale: CGFloat,
-        showsReorderHandle: Bool = false,
-        onReorderDragChanged: ((PanGesture.Value) -> Void)? = nil,
-        onReorderDragEnded: (() -> Void)? = nil,
-        onTap: (() -> Void)? = nil,
         showsPlayingIndicator: Bool = true,
         playlistId: String? = nil,
         onRemoveFromPlaylist: (() -> Void)? = nil,
@@ -580,10 +566,6 @@ struct SongRow: View {
         self.subtitle = subtitle
         self.rowArtworkSize = rowArtworkSize
         self.displayScale = displayScale
-        self.showsReorderHandle = showsReorderHandle
-        self.onReorderDragChanged = onReorderDragChanged
-        self.onReorderDragEnded = onReorderDragEnded
-        self.onTap = onTap
         self.showsPlayingIndicator = showsPlayingIndicator
         self.playlistId = playlistId
         self.onRemoveFromPlaylist = onRemoveFromPlaylist
@@ -611,38 +593,16 @@ struct SongRow: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                // The queue's compact rows (the ones with the handle) keep to one line each.
-                .lineLimit(showsReorderHandle ? 1 : nil)
             }
             // Dims just the artwork/title — not the indicator or menu below, which should stay
             // fully legible/actionable (e.g. still show a download in progress, or let the user
             // start one) regardless of this track's current download state. Nothing is ever
             // "unavailable" while online — everything can still stream.
             .dimmedIfUnavailable(networkMonitor.isOnline || downloads.isDownloaded(track.id.raw))
-            .modifier(TapIfAvailable(
-                isAvailable: networkMonitor.isOnline || downloads.isDownloaded(track.id.raw),
-                action: onTap
-            ))
 
             Spacer()
 
-            if showsReorderHandle {
-                Image(systemName: "line.3.horizontal")
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 22))
-                    // No fixed width: a wider tap-target box here would leave empty space past
-                    // the glyph before the row's trailing edge, where the download symbol would
-                    // otherwise sit — the glyph should hug the edge instead.
-                    .frame(height: 20)
-                    .contentShape(.rect)
-                    .gesture(
-                        PanGesture(
-                            onChange: { onReorderDragChanged?($0) },
-                            onEnd: { _ in onReorderDragEnded?() },
-                            priorityName: PanGesture.reorderHandleTag
-                        )
-                    )
-            } else if showsTrailingActions {
+            if showsTrailingActions {
                 SongDownloadStatus(songId: track.id.raw)
                 // The menu is built only once the list is at rest: it's much of what a row costs,
                 // and a touch during a scroll only stops the scroll.
@@ -691,30 +651,10 @@ struct SongRow: View {
     }
 }
 
-/// Makes a row's content tappable when it has something to do — and, like the lists' rows, not
-/// when the song can't be played (offline, and not downloaded). Leaves the content as it is
-/// otherwise, so rows inside a button of their own keep getting their taps.
-private struct TapIfAvailable: ViewModifier {
-    let isAvailable: Bool
-    let action: (() -> Void)?
-
-    func body(content: Content) -> some View {
-        if let action {
-            content
-                .contentShape(.rect)
-                .onTapGesture { if isAvailable { action() } }
-        } else {
-            content
-        }
-    }
-}
-
-/// The song menu at the trailing edge of a full (non-reorder-handle) `SongRow`. Split out so its
-/// `starStore` subscription — used only by the menu's favorite toggle — and this view's own
-/// `downloads` subscription don't exist at all when
-/// `SongRow` is in reorder-handle mode, where it's reconstructed on every drag gesture callback
-/// for the actively-dragged row. Mirrors `SongNowPlayingOverlay`: a leaf view scoped to exactly
-/// what it reads.
+/// The song menu at the trailing edge of a `SongRow`. Split out so its `starStore` subscription —
+/// used only by the menu's favorite toggle — and this view's own `downloads` subscription don't
+/// exist at all in a row without trailing actions. Mirrors `SongNowPlayingOverlay`: a leaf view
+/// scoped to exactly what it reads.
 private struct SongTrailingActions: View {
     let track: Child
     var showsGoToActions = false
