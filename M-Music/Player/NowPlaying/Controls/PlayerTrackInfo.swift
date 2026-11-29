@@ -92,14 +92,13 @@ struct PlayerTrackTitle: View {
 /// The scrubber (or the "LIVE" marker while radio plays).
 struct PlayerProgress: View {
     @ObservedObject private var player = PlayerManager.shared
-    var spacing: CGFloat
 
     var body: some View {
         Group {
             if player.isRadio {
                 liveIndicator
             } else {
-                TimingIndicator(spacing: spacing)
+                TimingIndicator()
             }
         }
         // The slider itself adds `growth` more inset at rest (it shrinks off the

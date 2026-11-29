@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 struct RadioView: View {
     @State private var stations: [InternetRadioStation] = []
@@ -14,11 +15,6 @@ struct RadioView: View {
     @State private var hasLoadedOnce = false
     /// Why the last "Delete station" failed, shown in an alert.
     @State private var deleteError: String?
-    /// Mirrored from `PlayerManager` via `onReceive` rather than observing it directly, which
-    /// would re-render this whole list on every playback-time tick.
-    @State private var playingStationId: FlexibleID? = PlayerManager.shared.currentRadioStation?.id
-
-    @ObservedObject private var networkMonitor = NetworkMonitor.shared
     @Environment(\.displayScale) private var displayScale
     /// Where the user last was in the station list, to warm around on resume — see `onAppResume`.
     @State private var lastSeen = LastSeenIndex()
@@ -67,46 +63,47 @@ struct RadioView: View {
             Text(deleteError ?? "")
         }
         .task { await refresh() }
-        .onReceive(PlayerManager.shared.$currentRadioStation.map { $0?.id }.removeDuplicates()) { id in
-            playingStationId = id
-        }
     }
 
+    /// UIKit's list rather than SwiftUI's — see `NativeList`. It watches for the playing station
+    /// itself.
     private var stationsList: some View {
-        List {
-            ForEach(stations) { station in
-                Button {
-                    PlayerManager.shared.playRadio(station)
-                } label: {
-                    RadioStationRow(
-                        station: station,
-                        isPlaying: playingStationId == station.id,
-                        displayScale: displayScale,
-                        onDelete: { delete(station) }
-                    )
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                .disabled(!networkMonitor.isOnline)
-                .onAppear {
-                    guard let index = stations.firstIndex(where: { $0.id == station.id }) else { return }
-                    lastSeen.index = index
-                    warmAround(index)
-                }
-            }
-        }
-        .listStyle(.plain)
+        NativeList(
+            items: stations,
+            id: { $0.id.raw },
+            row: { station in
+                .media(MediaRows.station(
+                    station, isPlaying: PlayerManager.shared.currentRadioStation?.id == station.id,
+                    displayScale: displayScale
+                ))
+            },
+            onRowAppear: { index in
+                lastSeen.index = index
+                warmAround(index)
+            },
+            onSelect: { PlayerManager.shared.playRadio($0) },
+            menu: { menu(for: $0) }
+        )
+        .ignoresSafeArea()
+    }
+
+    /// A station's menu: deleting it, once confirmed.
+    private func menu(for station: InternetRadioStation) -> [UIMenuElement] {
+        [UIAction(
+            title: String(localized: "Delete station"), image: UIImage(systemName: "trash"), attributes: .destructive
+        ) { action in
+            UIAlertController.confirm(
+                String(localized: "Delete the station from the library?"),
+                with: String(localized: "Delete"), from: action.sender
+            ) { delete(station) }
+        }]
     }
 
     /// Warms the artwork of the stations around `index` — a row appeared, or the app resumed.
     private func warmAround(_ index: Int) {
-        let size = Int(64 * displayScale)
         let requests = ImageWarmer.neighbors(of: index, in: stations, count: ImageWarmer.scrollAheadCount)
             .compactMap { station in
-                station.coverArt.map {
-                    ArtworkRequest(id: $0, size: size, maxPixelSize: ImageCache.standardMaxPixelSize)
-                }
+                station.coverArt.map { MediaRows.stationArtwork($0, displayScale: displayScale) }
             }
         guard !requests.isEmpty else { return }
         Task { await ImageWarmer.shared.warmAhead(requests, source: "radio") }
@@ -195,113 +192,6 @@ struct RadioView: View {
                 }
             }
         }
-}
-
-/// A single row for the radio stations list — the same layout as `AlbumsListView.AlbumRow`
-/// (rounded-corner artwork, name/subtitle stacked next to it), but a plain tappable row rather
-/// than a navigation link: the trailing chevron becomes an ellipsis menu, and tapping the rest
-/// of the row starts the station streaming instead of pushing a screen.
-private struct RadioStationRow: View {
-    let station: InternetRadioStation
-    let isPlaying: Bool
-    let onDelete: () -> Void
-
-    @State private var showingDeleteConfirmation = false
-
-    /// Computed once, in `init` — see `AlbumRow.artworkURL`. `nil` when the station has no cover
-    /// art (older Navidrome servers, or nothing uploaded), which shows the placeholder.
-    @State private var artworkURL: URL?
-
-    private let rowArtworkSize: CGFloat = 64
-    private let artworkCornerRadius: CGFloat = 4
-
-    init(station: InternetRadioStation, isPlaying: Bool, displayScale: CGFloat, onDelete: @escaping () -> Void) {
-        self.station = station
-        self.isPlaying = isPlaying
-        self.onDelete = onDelete
-        let pixelSize = Int(rowArtworkSize * displayScale)
-        _artworkURL = State(initialValue: station.coverArt.flatMap {
-            try? SubsonicClient.shared.coverArtURL(forId: $0, size: pixelSize)
-        })
-    }
-
-    var body: some View {
-        HStack(spacing: 16) {
-            artwork
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(station.name)
-                    .font(.system(size: 18))
-                    .foregroundStyle(isPlaying ? Color.red : Color.primary)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 0)
-
-            stationMenu
-        }
-        .dimmedIfUnavailable(NetworkMonitor.shared.isOnline)
-    }
-
-    /// Styled like `AlbumView`'s track menu.
-    private var stationMenu: some View {
-        Menu {
-            Button(role: .destructive) {
-                showingDeleteConfirmation = true
-            } label: {
-                Label { Text("Delete station") } icon: { redMenuSymbol("trash") }
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .foregroundStyle(.primary)
-                .font(.system(size: 18))
-                // Enlarges the tappable area well past the glyph itself without changing how it
-                // looks.
-                .frame(width: 32, height: 44, alignment: .trailing)
-                .contentShape(Rectangle())
-        }
-        .confirmationDialog(
-            "Delete the station from the library?",
-            isPresented: $showingDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive, action: onDelete)
-        }
-    }
-
-    /// The station's website host ("www." dropped), or a generic label when it has none.
-    private var subtitle: String {
-        guard let host = station.homepageUrl.flatMap({ URL(string: $0)?.host }), !host.isEmpty else {
-            return String(localized: "Live Radio")
-        }
-        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-    }
-
-    private var artwork: some View {
-        CachedAsyncImage(url: artworkURL) { image in
-            image
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: artworkCornerRadius))
-                .overlay(
-                    RoundedRectangle(cornerRadius: artworkCornerRadius)
-                        .stroke(Color.secondary, lineWidth: 0.1)
-                )
-        } placeholder: {
-            RoundedRectangle(cornerRadius: artworkCornerRadius)
-                .fill(Color.secondary.opacity(0.15))
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    Image(systemName: "dot.radiowaves.left.and.right")
-                        .foregroundStyle(.secondary)
-                }
-        }
-        .frame(width: rowArtworkSize, height: rowArtworkSize)
-    }
 }
 
 #Preview {

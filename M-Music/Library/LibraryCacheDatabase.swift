@@ -145,6 +145,8 @@ actor LibraryCacheDatabase {
         // The tokens record "this list is synced as of scan X" — meaningless once the cached
         // list itself is gone.
         await LibraryRevalidation.shared.reset()
+        ListArtwork.shared.reset()
+        await ArtworkBackfill.shared.reset()
     }
 
     /// What `LibraryCacheStatus` needs out of the cache, and nothing more: which songs each cached
@@ -298,6 +300,8 @@ extension LibraryCacheDatabase {
     nonisolated func cacheAllAlbums(_ albums: [AlbumID3]) async {
         await set(albums, category: LibraryCacheCategory.allAlbums, key: Self.wholeCatalogKey)
         await LibraryCacheIndex.shared.mergeAlbumSongCounts(albums)
+        ListArtwork.shared.update(with: albums, isWholeCatalog: true)
+        await ArtworkBackfill.shared.request()
     }
 
     nonisolated func cachedAllAlbums() async -> [AlbumID3]? {
@@ -307,6 +311,7 @@ extension LibraryCacheDatabase {
     nonisolated func cacheRecentAlbums(_ albums: [AlbumID3]) async {
         await set(albums, category: LibraryCacheCategory.recentAlbums, key: Self.wholeCatalogKey)
         await LibraryCacheIndex.shared.mergeAlbumSongCounts(albums)
+        ListArtwork.shared.update(with: albums)
     }
 
     nonisolated func cachedRecentAlbums() async -> [AlbumID3]? {
@@ -315,6 +320,7 @@ extension LibraryCacheDatabase {
 
     nonisolated func cacheAllArtists(_ artists: [ArtistID3]) async {
         await set(artists, category: LibraryCacheCategory.allArtists, key: Self.wholeCatalogKey)
+        await ArtworkBackfill.shared.request()
     }
 
     nonisolated func cachedAllArtists() async -> [ArtistID3]? {
@@ -325,6 +331,7 @@ extension LibraryCacheDatabase {
         await set(albums, category: LibraryCacheCategory.artistAlbums, key: artistId)
         await LibraryCacheIndex.shared.mergeAlbumSongCounts(albums)
         await LibraryCacheIndex.shared.setAlbumIds(albums.map { $0.id.raw }, forArtist: artistId)
+        ListArtwork.shared.update(with: albums)
     }
 
     nonisolated func cachedArtistAlbums(artistId: String) async -> [AlbumID3]? {
@@ -335,6 +342,7 @@ extension LibraryCacheDatabase {
         await set(playlists, category: LibraryCacheCategory.allPlaylists, key: Self.wholeCatalogKey)
         // A playlist's cover may have changed.
         await DownloadedArtwork.shared.requestSync()
+        await ArtworkBackfill.shared.request()
     }
 
     nonisolated func cachedAllPlaylists() async -> [PlaylistSummary]? {
@@ -360,6 +368,7 @@ extension LibraryCacheDatabase {
 
     nonisolated func cacheAllSongs(_ songs: [Child]) async {
         await set(songs, category: LibraryCacheCategory.allSongs, key: Self.wholeCatalogKey)
+        await ArtworkBackfill.shared.request()
     }
 
     nonisolated func cachedAllSongs() async -> [Child]? {
@@ -368,6 +377,7 @@ extension LibraryCacheDatabase {
 
     nonisolated func cacheAlbumSongs(_ album: AlbumWithSongsID3, albumId: String) async {
         await set(album, category: LibraryCacheCategory.albumSongs, key: albumId)
+        ListArtwork.shared.update(albumId: albumId, coverArt: album.coverArt)
     }
 
     /// An artist's albums that are downloaded in full, for browsing offline: the album metadata

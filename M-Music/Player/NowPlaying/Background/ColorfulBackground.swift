@@ -12,6 +12,7 @@ struct ColorfulBackground: View {
     var body: some View {
         MulticolorGradient(
             points: model.points,
+            sampler: model.sampler,
             animationUpdateHandler: model.onUpdate(animatedData:)
         )
         // A new identity after every stop: that, not assigning the position back, is what ends

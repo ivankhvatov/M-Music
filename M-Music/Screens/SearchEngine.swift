@@ -1,7 +1,7 @@
 import Foundation
 
 /// One match in the library search: an artist, an album, a playlist or a song.
-enum SearchItem: Identifiable, Sendable {
+enum SearchItem: Identifiable, Equatable, Sendable {
     case artist(ArtistID3)
     case album(AlbumID3)
     case playlist(PlaylistSummary)
@@ -191,7 +191,7 @@ actor SearchEngine {
         case .playlist(let playlist):
             .playlistRow(playlist.coverArt ?? playlist.id.raw, scale: scale, points: points)
         case .song(let song):
-            .songRow(ArtworkRequest.artworkId(of: song), scale: scale, points: points)
+            .songRow(ListArtwork.shared.artworkId(for: song), scale: scale, points: points)
         }
     }
 }

@@ -101,6 +101,8 @@ struct AlbumsListView: View {
     @State private var rowPositions = RowPositions()
     /// Where the user last was, to warm around on resume — see `onAppResume`.
     @State private var lastSeen = LastSeenIndex()
+    /// Which albums to warm as the screen scrolls.
+    @State private var prefetcher = ListPrefetcher()
     @State private var albums: [AlbumID3] = []
     /// Cached result of filtering/sorting `albums`, recomputed only by `recompute()`
     /// (see its call sites) rather than on every `body` evaluation — `body` reads it 2-3 times a
@@ -118,6 +120,8 @@ struct AlbumsListView: View {
     @State private var isLoading = false
     @State private var loadError: String?
     @State private var hasLoadedOnce = false
+    /// The album whose screen is open from the list.
+    @State private var route: AlbumID3?
 
     @ObservedObject private var downloads = DownloadStore.shared
     @ObservedObject private var networkMonitor = NetworkMonitor.shared
@@ -157,13 +161,19 @@ struct AlbumsListView: View {
                     ScrollView {
                         albumsGrid
                     }
+                    .reportsScrollActivity()
                 case .list:
                     albumsList
                 }
             }
         }
         .refreshable { await performRefresh(force: true) }
-        .onAppResume { warmAround(lastSeen.index) }
+        .navigationDestination(item: $route) { album in
+            LazyDestination { AlbumView(album: album, zoomNamespace: albumZoomNamespace) }
+        }
+        .onAppResume {
+            warm(ListPrefetcher.plan(from: lastSeen.index, count: displayedAlbums.count, window: prefetchWindow))
+        }
         .navigationTitle("Albums")
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
         .toolbar {
@@ -197,23 +207,26 @@ struct AlbumsListView: View {
         .padding(.vertical, 16)
     }
 
+    /// UIKit's list rather than SwiftUI's — see `NativeList`.
     private var albumsList: some View {
-        List {
-            ForEach(displayedAlbums) { album in
-                NavigationLink(destination: LazyDestination { AlbumView(album: album, zoomNamespace: albumZoomNamespace) }) {
-                    AlbumRow(album: album, zoomNamespace: albumZoomNamespace, displayScale: displayScale)
-                }
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                .disabled(!isAvailable(album))
-                .onAppear { warmAhead(after: album) }
-            }
-        }
-        .listStyle(.plain)
+        NativeList(
+            items: displayedAlbums,
+            id: { $0.id.raw },
+            row: { album in
+                var row = MediaRows.album(album, displayScale: displayScale)
+                row.zoom = ZoomSource(id: album.id, namespace: albumZoomNamespace)
+                return .media(row)
+            },
+            onRowAppear: { warmAhead(row: $0) },
+            onSelect: { route = $0 },
+            onRefresh: { await performRefresh(force: true) }
+        )
+        .ignoresSafeArea()
     }
 
-    /// Same expression `AlbumCardView`/`AlbumRow` compute internally for their own dimming — this
-    /// is the only way to also `.disabled(...)` the `NavigationLink` they're the label of, since
-    /// that can't be done from inside the label itself.
+    /// Same expression `AlbumCardView` computes internally for its own dimming — this is the only
+    /// way to also `.disabled(...)` the `NavigationLink` it's the label of, since that can't be
+    /// done from inside the label itself.
     private func isAvailable(_ album: AlbumID3) -> Bool {
         networkMonitor.isOnline || downloads.hasDownloadedSong(inAlbum: album.id.raw)
     }
@@ -283,7 +296,7 @@ struct AlbumsListView: View {
     }
 
     /// The requests the screen's cards or rows make for `albums`, in the current display style.
-    private func artworkRequests(for albums: ArraySlice<AlbumID3>) -> [ArtworkRequest] {
+    private func artworkRequests(for albums: some Sequence<AlbumID3>) -> [ArtworkRequest] {
         let isGrid = displayStyle == .grid
         let scale = displayScale
         return albums.map { album in
@@ -292,18 +305,26 @@ struct AlbumsListView: View {
         }
     }
 
-    /// A row scrolled into view: warm the ones just below it, so a fast scroll finds them ready.
+    /// A card scrolled into view: warm the ones ahead of it, so a fast scroll finds them ready.
     private func warmAhead(after album: AlbumID3) {
         guard let index = rowPositions.position(of: album.id.raw),
               displayedAlbums.indices.contains(index), displayedAlbums[index].id == album.id else { return }
-        lastSeen.index = index
-        if lastSeen.shouldWarm(at: index, of: displayedAlbums.count) { warmAround(index) }
+        warmAhead(row: index)
     }
 
-    /// Warms the images around `index` — also after the app resumes, where the user left off.
-    private func warmAround(_ index: Int) {
+    /// The same for the item at `index`, which is all the list's rows have to say.
+    private func warmAhead(row index: Int) {
         guard displayedAlbums.indices.contains(index) else { return }
-        let requests = artworkRequests(for: ArraySlice(ImageWarmer.neighbors(of: index, in: displayedAlbums, count: ImageWarmer.scrollAheadCount)))
+        lastSeen.index = index
+        if let items = prefetcher.rows(appearing: index, of: displayedAlbums.count, window: prefetchWindow) {
+            warm(items)
+        }
+    }
+
+    private var prefetchWindow: ListPrefetcher.Window { displayStyle == .grid ? .cards : .rows }
+
+    private func warm(_ indices: [Int]) {
+        let requests = artworkRequests(for: indices.map { displayedAlbums[$0] })
         guard !requests.isEmpty else { return }
         Task { await ImageWarmer.shared.warmAhead(requests, source: "albums") }
     }
@@ -311,7 +332,7 @@ struct AlbumsListView: View {
     /// Tells `ImageWarmer` what this screen shows first, so its artwork is decoded ahead of the
     /// next visit (a search's results aren't what the screen normally opens with).
     private func rememberFirstScreenful() {
-        lastSeen.forgetWarmed()
+        prefetcher.reset()
         rowPositions.update(ids: displayedAlbums.map { $0.id.raw })
         let requests = artworkRequests(for: displayedAlbums.prefix(ImageWarmer.manifestLimit))
         imageReadiness.require(requests)
@@ -448,107 +469,6 @@ struct AlbumsListView: View {
                 Image(systemName: "arrow.up.arrow.down")
                     .foregroundStyle(Color.accentColor)
             }
-        }
-    }
-}
-
-/// A single row for the "List"-style albums browse — rounded-corner artwork on the leading edge
-/// (mirrors `AlbumCardView.artwork`, but fit rather than cropped to a square — see `artwork`
-/// below), title/artist stacked next to it (mirrors `ArtistsListView.ArtistRow`, which uses a
-/// circular artwork with just a title).
-struct AlbumRow: View {
-    let album: AlbumID3
-    var zoomNamespace: Namespace.ID? = nil
-    /// Replaces the artist line — the search screen puts the release type there.
-    var subtitle: String? = nil
-
-    /// Computed once, in `init` — not via `.task` — so an already-cached cover (e.g. already
-    /// fetched by this same row earlier) renders on the very first frame instead of flashing the
-    /// placeholder. Mirrors `SongRow.artworkURL`'s doc comment.
-    ///
-    /// Requested downscaled to this row's own size (like `SongRow`), not the full original the
-    /// grid card and `AlbumView` both request — a screen full of list rows fetching and decoding
-    /// full-size covers just to show them at `rowArtworkSize` is wasted bandwidth and memory.
-    /// That does mean this doesn't share `AlbumView`'s cache entry the way the grid card does —
-    /// `.task` below separately prefetches the full-size cover in the background so opening
-    /// `AlbumView` from this row is still lag-free, without paying full-size decode cost for the
-    /// row itself.
-    @State private var artworkURL: URL?
-
-    private let rowArtworkSize: CGFloat
-    private let artworkCornerRadius: CGFloat = 4
-
-    @ObservedObject private var downloads = DownloadStore.shared
-    @ObservedObject private var networkMonitor = NetworkMonitor.shared
-
-    init(album: AlbumID3, zoomNamespace: Namespace.ID? = nil, subtitle: String? = nil, artworkSize: CGFloat = ImageCache.RowArtwork.album, displayScale: CGFloat) {
-        self.album = album
-        self.rowArtworkSize = artworkSize
-        self.subtitle = subtitle
-        self.zoomNamespace = zoomNamespace
-        _artworkURL = State(initialValue: ArtworkRequest.albumRow(album.coverArt ?? album.id.raw, scale: displayScale, points: artworkSize).url)
-    }
-
-    var body: some View {
-        HStack(spacing: 16) {
-            artwork
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(album.name + (album.version != nil ? (" (" + album.version! + ")") : ""))
-                    .font(.system(size: 18))
-                    .lineLimit(1)
-                Group {
-                    if let subtitle {
-                        Text(verbatim: subtitle)
-                    } else {
-                        Text(album.artist ?? "Unknown Artist")
-                    }
-                }
-                .font(.system(size: 14))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            }
-        }
-        .dimmedIfUnavailable(networkMonitor.isOnline || downloads.hasDownloadedSong(inAlbum: album.id.raw))
-        // Once the row has stayed on screen a moment — so not for the ones flung past — the
-        // album screen's large cover is fetched and decoded, and that screen opens with it already
-        // in memory (see `ImageWarmer`). Keyed to `album.id` so scrolling this row's cell to a
-        // different album (cell reuse) cancels the stale one and starts the right one.
-        .task(id: album.id) {
-            await ImageWarmer.shared.warmAlbum(id: album.id.raw, artworkId: album.coverArt ?? album.id.raw)
-        }
-    }
-
-    @ViewBuilder
-    private var artwork: some View {
-        // `.fit`, not `.fill` — a non-square cover keeps its own aspect ratio (its longer side
-        // matching `rowArtworkSize`) instead of being cropped to fill a square, and the rounded
-        // corners/outline below clip and trace its own resulting bounds rather than a fixed
-        // square container.
-        let image = CachedAsyncImage(url: artworkURL) { image in
-            image
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: artworkCornerRadius))
-                .overlay(
-                    RoundedRectangle(cornerRadius: artworkCornerRadius)
-                        .stroke(Color.secondary, lineWidth: 0.1)
-                )
-        } placeholder: {
-            RoundedRectangle(cornerRadius: artworkCornerRadius)
-                .fill(Color.secondary.opacity(0.15))
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    Image(systemName: "music.note")
-                        .foregroundStyle(.secondary)
-                }
-        }
-        .frame(width: rowArtworkSize, height: rowArtworkSize)
-
-        if let zoomNamespace {
-            image.matchedTransitionSource(id: album.id, in: zoomNamespace)
-        } else {
-            image
         }
     }
 }

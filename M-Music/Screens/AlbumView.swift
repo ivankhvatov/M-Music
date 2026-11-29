@@ -1,4 +1,11 @@
 import SwiftUI
+import UIKit
+
+/// A screen opened from an album's: its artist's, or one of the related albums.
+private enum AlbumViewRoute: Hashable {
+    case artist
+    case album(AlbumID3)
+}
 
 struct AlbumView: View {
     let album: AlbumID3
@@ -10,8 +17,8 @@ struct AlbumView: View {
     private let client = SubsonicClient.shared
     /// Not `@ObservedObject`: this view only ever calls a method on it (`playTrack(at:)` below),
     /// never reads a `@Published` property in `body` — observing it would re-run this entire
-    /// view's body (recomputing the whole tracklist) on every playback tick. `TrackRow` observes
-    /// it instead, scoped to just the currently-visible rows.
+    /// view's body (recomputing the whole tracklist) on every playback tick. The list watches for
+    /// the playing track itself (`NativeList`).
     private let player = PlayerManager.shared
     @ObservedObject private var downloads = DownloadStore.shared
     @ObservedObject private var networkMonitor = NetworkMonitor.shared
@@ -69,6 +76,10 @@ struct AlbumView: View {
     @State private var showingAddToPlaylist = false
     /// What went wrong adding the album to a playlist.
     @State private var addToPlaylistError: String?
+    /// The song a row's menu opened the "Add to playlist" sheet for.
+    @State private var songToAdd: Child?
+    /// The screen opened from this one's header or related albums.
+    @State private var route: AlbumViewRoute?
     /// The last tapped related-album card, drawn above its neighbors during the zoom transition.
     @State private var raisedCarouselAlbum: FlexibleID?
     /// Where the user last was in each related-albums carousel, to warm around on resume.
@@ -111,6 +122,15 @@ struct AlbumView: View {
         .task {
             await loadRelatedAlbums()
         }
+        .navigationDestination(item: $route) { route in
+            switch route {
+            case .artist:
+                LazyDestination { RoutedArtistView(albumID: album.id.raw) }
+            case .album(let related):
+                LazyDestination { AlbumView(album: related, zoomNamespace: relatedAlbumZoomNamespace) }
+            }
+        }
+        .addToPlaylistSheet(for: $songToAdd)
         .sheet(isPresented: $showingAddToPlaylist) {
             AddAlbumToPlaylistSheet(songs: songs) { songsToAdd, playlist in
                 addToPlaylist(songsToAdd, playlist)
@@ -138,46 +158,84 @@ struct AlbumView: View {
         }
     }
 
+    /// UIKit's list rather than SwiftUI's views in a scroll view — see `NativeList`.
     var albumList: some View {
-        ScrollView {
-            // Lazy: a plain `VStack` builds every `TrackRow` (three `@ObservedObject`s and a `Menu`
-            // each) the moment the album is pushed — a 150-track compilation held the main thread
-            // for the better part of a second inside the zoom transition.
-            LazyVStack(spacing: 0) {
-                albumHeader()
-                    .padding(.top, 16)
-                    .padding(.bottom, 26)
-
-                trackListSection()
-
-                albumFooter()
-                    .padding(.top, 16)
-                    .padding(.bottom, 12)
+        // Once for the whole update: offline, it filters every song.
+        let songs = visibleSongs
+        let hasRelated = !otherVersions.isEmpty || !moreByArtist.isEmpty
+        return NativeList(
+            items: isLoadingSongs || loadError != nil ? [] : songs,
+            id: { $0.id.raw },
+            row: { row(for: $0, in: songs) },
+            style: NativeListStyle(
+                background: UIColor(darkenedBackgroundColor),
+                backgroundBelow: hasRelated ? UIColor(darkenedRelatedSectionBackground) : nil
+            ),
+            above: [hosted(
+                "header", albumHeader(), insets: EdgeInsets(top: 16, leading: 16, bottom: 26, trailing: 16)
+            )] + loadingState(),
+            below: [hosted(
+                "footer", albumFooter(), insets: EdgeInsets(top: 16, leading: 16, bottom: 12, trailing: 16)
+            )] + (hasRelated ? [hosted(
+                "related", relatedAlbumsSection().background(darkenedRelatedSectionBackground), insets: EdgeInsets()
+            )] : []),
+            onSelect: { track in
+                guard let index = songs.firstIndex(where: { $0.id == track.id }) else { return }
+                playTrack(at: index)
+            },
+            menu: { track in
+                SongRows.menu(for: track, addToPlaylist: { songToAdd = track }, showsGoToActions: false)
             }
-            .padding(.horizontal, 16)
-
-            // The related section's background reaches 10000pt below it, so rubber-banding past
-            // the last carousel shows its color rather than `darkenedBackgroundColor`. It's an
-            // overflowing background — a negative padding on the *background* only — so it adds
-            // nothing to the layout and scrolling stops exactly where the content ends.
-            //
-            // This used to be a real `.padding(.bottom, 10000)` cancelled out by a -10000 bottom
-            // content margin that switched on once related albums had loaded. Those arrive a
-            // moment after the album opens, usually while the user is already scrolling, and
-            // adding the padding and the margin in the same update briefly left the scroll range
-            // negative: the scroll view clamped the offset and the list jumped back to the top.
-            relatedAlbumsSection()
-                .background {
-                    darkenedRelatedSectionBackground
-                        .padding(.bottom, -10000)
-                }
-        }
-        .background(darkenedBackgroundColor)
+        )
+        .ignoresSafeArea()
         .toolbar {
             downloadButton
             moreButton
         }
         .tint(.primary)
+    }
+
+    private func row(for track: Child, in songs: [Child]) -> NativeRow {
+        .track(TrackRowContent(
+            track: track,
+            artist: track.artist == album.artist ? nil : track.artist,
+            isAvailable: SongRows.isAvailable(track),
+            download: downloads.state(for: track.id.raw),
+            // Only while the queue was started from this album (or from somewhere that doesn't say),
+            // not from the songs list or a playlist.
+            isPlaying: player.currentTrack?.id == track.id && player.queueOrigin.includesAlbum(album.id.raw),
+            isFirst: track.id == songs.first?.id,
+            isLast: track.id == songs.last?.id
+        ))
+    }
+
+    private func hosted(_ id: String, _ view: some View, insets: EdgeInsets) -> NativeListView {
+        NativeListView(id: id, insets: insets, view: AnyView(view.tint(.primary)))
+    }
+
+    /// What stands where the tracks go while there are none to show.
+    private func loadingState() -> [NativeListView] {
+        let insets = EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
+        if isLoadingSongs {
+            return [hosted(
+                "loading",
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24),
+                insets: insets
+            )]
+        }
+        guard let loadError else { return [] }
+        return [hosted(
+            "error",
+            Text(loadError)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
+                .padding(.vertical, 24),
+            insets: insets
+        )]
     }
 
     /// Stale-while-revalidate: shows this album's cached songs immediately (no spinner) if
@@ -346,12 +404,14 @@ struct AlbumView: View {
                 // their artwork) — an eager `HStack` started every card's image load at once.
                 LazyHStack(alignment: .top, spacing: 16) {
                     ForEach(albums) { relatedAlbum in
-                        NavigationLink(destination: LazyDestination { AlbumView(album: relatedAlbum, zoomNamespace: relatedAlbumZoomNamespace) }) {
+                        Button {
+                            raisedCarouselAlbum = relatedAlbum.id
+                            route = .album(relatedAlbum)
+                        } label: {
                             AlbumCardView(album: relatedAlbum, zoomNamespace: relatedAlbumZoomNamespace, subtitle: .year)
                                 .frame(width: 160)
                         }
                         .buttonStyle(.plain)
-                        .simultaneousGesture(TapGesture().onEnded { raisedCarouselAlbum = relatedAlbum.id })
                         .zIndex(raisedCarouselAlbum == relatedAlbum.id ? 1 : 0)
                         .onAppear { warmAhead(after: relatedAlbum, in: albums) }
                     }
@@ -390,114 +450,12 @@ struct AlbumView: View {
         }
     }
 
-    /// Matches the leading edge of a track row's title: the row's own horizontal padding plus the track number's frame width and its spacing to the title.
-    private let trackTitleLeadingInset: CGFloat = 4 + 20 + 12
-
-    @ViewBuilder
-    func trackListSection() -> some View {
-        if isLoadingSongs {
-            ProgressView()
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-                .listRowSeparator(.hidden)
-                .listRowBackground(darkenedBackgroundColor)
-        } else if let loadError {
-            Text(loadError)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
-                .padding(.vertical, 24)
-                .listRowSeparator(.hidden)
-                .listRowBackground(darkenedBackgroundColor)
-        } else {
-            trackList()
-        }
-    }
-
-    // Not a single row holding a hand-stacked `VStack` of all songs (which is how this used to be
-    // built): that shape ties every separator's vertical position to the cumulative height of
-    // every row above it, and `TrackRow`'s text-driven heights routinely don't sum to a whole
-    // number of physical pixels — the hairline then straddles two pixel rows and gets
-    // antialiased into a fainter, uneven line, or effectively disappears, differently per row and
-    // per rebuild (worse the taller a row got, e.g. one showing a displayed artist name). One real
-    // `List` row per song sidesteps that: each row (and its separator overlay) is laid out from
-    // its own height alone — see `PlaylistView.trackList()`, fixed the same way.
-    /// `songs`, minus any "Show unavailable in albums" would hide (offline + not downloaded).
-    /// Feeds `trackList()`'s `ForEach` directly — a hidden track must never be constructed at
-    /// all, since `trackList()`'s row indices drive first/last-row layout and `playTrack(at:)`'s
-    /// lookup. `playableSongs` (the actual playback queue) is unaffected by this setting — it
-    /// only ever changes what's rendered, never what's playable.
+    /// `songs`, minus any "Show unavailable in albums" would hide (offline + not downloaded) —
+    /// what the list shows. `playableSongs` (the actual playback queue) is unaffected by this
+    /// setting — it only ever changes what's rendered, never what's playable.
     private var visibleSongs: [Child] {
         guard !networkMonitor.isOnline, !showUnavailableInAlbums else { return songs }
         return songs.filter { downloads.isDownloaded($0.id.raw) }
-    }
-
-    func trackList() -> some View {
-        // Hoisted rather than reading the `visibleSongs` computed property (which filters the
-        // whole `songs` array) again below for the row-count checks — that would otherwise
-        // re-filter once more per row on every render.
-        let visibleSongs = self.visibleSongs
-        return ForEach(Array(visibleSongs.enumerated()), id: \.element.id) { index, track in
-            // A `Button` (rather than `.onTapGesture` on the row) so the trailing `Menu`'s own
-            // taps take priority correctly — `.onTapGesture` on a container is a separate
-            // gesture recognizer that can swallow taps meant for a nested interactive control
-            // like `Menu`, whereas nesting an actual button-like control inside a `Button`'s
-            // label is a configuration SwiftUI resolves hit-testing for correctly.
-            Button {
-                playTrack(at: index)
-            } label: {
-                TrackRow(track: track, albumArtist: album.artist, albumId: album.id.raw)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 16)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!(networkMonitor.isOnline || downloads.isDownloaded(track.id.raw)))
-            .listRowSeparator(.hidden)
-            // Every row's own vertical inset, rather than the system default a `List` row
-            // otherwise picks up — that default only ever applied once to the whole tracklist
-            // back when every track lived in one hand-stacked row; now that each track is its
-            // own row, leaving it in place would stack it on top of this row's own `.padding
-            // (.vertical, 16)` for every row after the first, making their top edge visibly
-            // bigger than their bottom edge. Zeroing it here lets that 16pt padding be the only
-            // thing controlling spacing, uniformly — except a bit of extra top/bottom inset on
-            // the first/last row, to keep the action buttons and footer from sitting flush
-            // against the tracklist's boundary rules. See `PlaylistView.trackList()`.
-            .listRowInsets(EdgeInsets(
-                top: index == 0 ? 12 : 0,
-                leading: 16,
-                bottom: index == visibleSongs.count - 1 ? 12 : 0,
-                trailing: 16
-            ))
-            .overlay(alignment: .top) {
-                if index == 0 {
-                    trackSeparator()
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if index < visibleSongs.count - 1 {
-                    trackSeparator()
-                        .padding(.leading, trackTitleLeadingInset)
-                } else {
-                    trackSeparator()
-                }
-            }
-        }
-    }
-
-    /// A fixed-height rule rather than a plain `Divider()` — `Divider()` intermittently fails to
-    /// render between two rows of different heights (e.g. a row with a displayed artist name
-    /// next to one without), since its own height then has to be inferred rather than being
-    /// explicit. The height is exactly one physical pixel — a fractional point value like 0.5
-    /// lands on a non-integer pixel boundary at most scale factors, so antialiasing spreads it
-    /// over a variable number of pixels depending on where it falls, making the line look
-    /// thicker (and inconsistently so row to row) rather than a crisp hairline.
-    private func trackSeparator() -> some View {
-        Rectangle()
-            .fill(Color.secondary.opacity(0.75))
-            .frame(height: 1 / displayScale)
-            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// `songs` itself while online; offline, only the ones actually downloaded — so playing
@@ -620,17 +578,15 @@ struct AlbumView: View {
             image
                 .resizable()
                 .scaledToFit()
+                .largeCoverOutline(artworkFrameSize)
+                .background(CoverShadow())
         } placeholder: {
             Rectangle()
                 .fill(Color.secondary.opacity(0.2))
+                .largeCoverOutline(artworkFrameSize)
+                .shadow(color: .black.opacity(0.5), radius: 20)
         }
         .frame(width: artworkFrameSize.width, height: artworkFrameSize.height)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.secondary, lineWidth: 0.15)
-        )
-        .shadow(color: .black.opacity(0.5), radius: 20)
     }
 
     func albumDetails() -> Text {
@@ -658,7 +614,9 @@ struct AlbumView: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                NavigationLink(destination: LazyDestination { RoutedArtistView(albumID: album.id.raw) }) {
+                Button {
+                    route = .artist
+                } label: {
                     label
                 }
                 .buttonStyle(.plain)
@@ -831,173 +789,6 @@ struct AlbumView: View {
                 }
             }
         }
-}
-
-/// A single track row's content (playing indicator/track number, title/artist, download status,
-/// overflow menu). A real `View` type — not just a function on `AlbumView` — so it can own its
-/// own `@ObservedObject` subscriptions: a `PlayerManager` playback tick or a `DownloadStore`
-/// progress update now only re-renders this one row instead of `AlbumView`'s entire body (and
-/// the whole tracklist it builds).
-/// The track-number-or-`PlayingIndicator` leading glyph. Isolated so only it re-renders on
-/// `PlayerManager` playback ticks — `TrackRow` itself no longer observes `player`, so `trackMenu`
-/// stays stable while open.
-private struct TrackLeadingGlyph: View {
-    let track: Child
-    /// The album this tracklist belongs to: the indicator only shows while the queue was started
-    /// from it (or from somewhere that doesn't say), not from the songs list or a playlist.
-    let albumId: String
-
-    @ObservedObject private var player = PlayerManager.shared
-
-    var body: some View {
-        Group {
-            if player.currentTrack?.id == track.id, player.queueOrigin.includesAlbum(albumId) {
-                PlayingIndicator(isPlaying: player.isPlaying)
-            } else {
-                Text(track.track.map(String.init) ?? "")
-                    .font(.callout)
-                    .foregroundColor(.secondary)
-            }
-        }
-        .frame(minWidth: 20, alignment: .center)
-    }
-}
-
-private struct TrackRow: View {
-    let track: Child
-    let albumArtist: String?
-    let albumId: String
-
-    /// Not `@ObservedObject`: `trackMenu` only ever calls a method on it (`playNext`/
-    /// `addToQueue`), never reads a `@Published` property — observing it here would rebuild this
-    /// row's `Menu` on every playback tick even while it's open, which is what caused the menu to
-    /// visibly pulsate and occasionally drop taps. `TrackLeadingGlyph` observes it instead, scoped
-    /// to just the leading glyph.
-    private let player = PlayerManager.shared
-    @ObservedObject private var starStore = StarStore.shared
-    @ObservedObject private var downloads = DownloadStore.shared
-    /// For the menu's "Downloading…": hears when a download starts or ends, not its progress.
-    @ObservedObject private var downloadActivity = DownloadActivityStore.shared
-    @ObservedObject private var networkMonitor = NetworkMonitor.shared
-
-    /// The song the "Add to playlist" sheet is open for, and what went wrong adding it — as in
-    /// `SongsListView`'s song rows.
-    @State private var songToAdd: Child?
-    @State private var addError: String?
-
-    var body: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 12) {
-                TrackLeadingGlyph(track: track, albumId: albumId)
-
-                VStack(alignment: .leading) {
-                    Text(track.title)
-                        .font(.callout)
-
-                    if let trackArtist = track.artist, trackArtist != albumArtist {
-                        Text(trackArtist)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                // Without this, a wrapping `Text` here loses the width tug-of-war against the
-                // trailing `Spacer()` below — both read as similarly flexible to the layout
-                // engine, so the title/artist column gets shortchanged to less than the row
-                // actually has room for, wrapping a word to its second line that would've fit on
-                // the first. Claiming all available width explicitly settles that in its favor.
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            // Dims just the leading glyph/title — see `SongRow`'s identical comment for why the
-            // indicator and menu stay at full opacity regardless. Nothing is ever "unavailable"
-            // while online — everything can still stream.
-            .dimmedIfUnavailable(networkMonitor.isOnline || downloads.isDownloaded(track.id.raw))
-
-            SongDownloadStatus(songId: track.id.raw)
-
-            trackMenu
-        }
-        .sheet(item: $songToAdd) { song in
-            AddToPlaylistSheet(song: song) { playlist in addToPlaylist(song, playlist) }
-        }
-        .alert("Couldn't add the song to the playlist", isPresented: Binding(
-            get: { addError != nil },
-            set: { if !$0 { addError = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(addError ?? "")
-        }
-    }
-
-    /// Adds to the end of the playlist, after the sheet has closed — so a failure (offline, say) is
-    /// reported here.
-    private func addToPlaylist(_ song: Child, _ playlist: PlaylistSummary) {
-        Task {
-            do {
-                try await PlaylistEditor.add(song, to: playlist)
-            } catch {
-                addError = error.localizedDescription
-            }
-        }
-    }
-
-    private var trackMenu: some View {
-        let starred = starStore.isStarred(track)
-        let downloadState = downloads.state(for: track.id.raw)
-        return Menu {
-            // Not a `ControlGroup`/`.palette` row: that style is icon-only by design (no way to
-            // opt back into showing titles), which would hide the label text these need.
-            Button {
-                starStore.toggleStarred(track)
-            } label: {
-                Label(
-                    starred ? "Remove from Favorites" : "Add to Favorites",
-                    systemImage: starred ? "star.slash.fill" : "star.fill"
-                )
-            }
-
-            Button {
-                player.playNext(track)
-            } label: {
-                Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward")
-            }
-            Button {
-                player.addToQueue(track)
-            } label: {
-                Label("Add to queue", systemImage: "text.line.last.and.arrowtriangle.forward")
-            }
-            Button {
-                songToAdd = track
-            } label: {
-                Label("Add to playlist", systemImage: "text.badge.plus")
-            }
-
-            switch downloadState {
-            case .completed:
-                Button(role: .destructive) {
-                    downloads.remove(songId: track.id.raw)
-                } label: {
-                    Label { Text("Remove Download") } icon: { redMenuSymbol("checkmark.circle.fill") }
-                }
-            case .queued, .downloading:
-                Label("Downloading…", systemImage: "arrow.down.circle")
-            default:
-                Button {
-                    downloads.download(track)
-                } label: {
-                    Label("Download", systemImage: "arrow.down.circle")
-                }
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .foregroundStyle(.primary)
-                .font(.system(size: 18))
-                // Enlarges the tappable area well past the glyph itself (Apple's ~44pt minimum
-                // tap target) without changing how it looks.
-                .frame(height: 20)
-                .contentShape(Rectangle())
-        }
-    }
 }
 
 #Preview {

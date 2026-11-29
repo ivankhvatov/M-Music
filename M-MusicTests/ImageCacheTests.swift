@@ -484,6 +484,20 @@ extension ImageCacheTests {
         #expect(ImageStub.requestCount == 2)
     }
 
+    /// Downloads made before song rows showed album covers saved those at the album rows' size only.
+    @Test func aSongRowTakesASavedAlbumRowCoverWhenTheServerCannotBeAsked() async {
+        ImageStub.reset()
+        let dirs = Directories()
+        await dirs.makeCache().savePermanently(coverURL("al-90", size: 192))
+        ImageStub.reset(status: 503)
+        #expect(await dirs.makeCache().load(coverURL("al-90", size: 132, token: "t2")) != nil)
+        #expect(ImageStub.requestCount == 1)        // the right size is asked for first
+        // Not kept as the song row's own file: that one is still fetched once it can be.
+        ImageStub.reset()
+        #expect(await dirs.makeCache().load(coverURL("al-90", size: 132, token: "t3")) != nil)
+        #expect(ImageStub.requestCount == 1)
+    }
+
     @Test func savingASizedCoverKeepsTheOriginalInsteadOfDownloading() async {
         ImageStub.reset()
         let dirs = Directories()
@@ -649,19 +663,6 @@ struct DownloadActivityTests {
         DownloadProgressStore.shared.set([:])
         #expect(changes == 3)
         #expect(DownloadActivityStore.shared.songIds.isEmpty)
-    }
-
-    @Test func aListWarmsAheadEveryFewRowsAndWhenItsRowsChange() {
-        let seen = LastSeenIndex()
-        #expect(seen.shouldWarm(at: 0, of: 100))
-        #expect(!seen.shouldWarm(at: LastSeenIndex.warmStride - 1, of: 100))
-        #expect(seen.shouldWarm(at: LastSeenIndex.warmStride, of: 100))
-        // Backwards just the same.
-        #expect(!seen.shouldWarm(at: 2, of: 100))
-        #expect(seen.shouldWarm(at: 0, of: 100))
-        #expect(seen.shouldWarm(at: 1, of: 40))
-        seen.forgetWarmed()
-        #expect(seen.shouldWarm(at: 1, of: 40))
     }
 }
 
@@ -931,58 +932,98 @@ extension ImageCacheTests {
 }
 
 extension ImageCacheTests {
-    @Test func askingForTheSameNeighboursAgainStartsNoNewWork() async {
-        ImageStub.reset()
-        let dirs = Directories()
-        let ids = (0..<12).map { "w\($0)" }
-        for id in ids { await dirs.makeCache().load(coverURL(id)) }
-        let cache = dirs.makeCache()
-        let warmer = ImageWarmer(defaults: UserDefaults(suiteName: "w-\(UUID().uuidString)")!, cache: cache, scale: { 3 })
-        let targets = ids.map { ImageWarmer.Target(url: coverURL($0), maxPixelSize: ImageCache.standardMaxPixelSize) }
-
-        await warmer.warmAhead(targets: targets, source: "S")
-        let first = await warmer.prefetchBatchesStarted
-        #expect(first == 1)
-
-        // The next card asks for nearly the same window, and then for exactly the same one.
-        await warmer.warmAhead(targets: Array(targets.dropFirst()), source: "S")
-        await warmer.warmAhead(targets: targets, source: "S")
-        #expect(await warmer.prefetchBatchesStarted == first)
+    private func lookAhead(_ cache: ImageCache) -> ImageWarmer {
+        ImageWarmer(defaults: UserDefaults(suiteName: "w-\(UUID().uuidString)")!, cache: cache, scale: { 3 })
     }
 
-    @Test func aWindowThatMovesOnOnlyRequestsWhatIsNew() async {
-        ImageStub.reset()
-        let dirs = Directories()
-        let ids = (0..<20).map { "m\($0)" }
-        for id in ids { await dirs.makeCache().load(coverURL(id)) }
-        let cache = dirs.makeCache()
-        let warmer = ImageWarmer(defaults: UserDefaults(suiteName: "w-\(UUID().uuidString)")!, cache: cache, scale: { 3 })
-        let targets = ids.map { ImageWarmer.Target(url: coverURL($0), maxPixelSize: ImageCache.standardMaxPixelSize) }
-
-        await warmer.warmAhead(targets: Array(targets[0..<10]), source: "S")
-        await warmer.warmAhead(targets: Array(targets[5..<15]), source: "S")        // five new ones
-        #expect(await warmer.prefetchBatchesStarted == 2)
-        // The window moved past the first five before they were reached: only the rest is warmed.
-        let done = await waitFor { ids[5..<15].allSatisfy { cache.image(for: coverURL($0)) != nil } }
-        #expect(done)
+    private func targets(_ ids: [String]) -> [ImageWarmer.Target] {
+        ids.map { ImageWarmer.Target(url: coverURL($0), maxPixelSize: ImageCache.standardMaxPixelSize) }
     }
 
-    @Test func goingToTheBackgroundMakesEverythingRequestableAgain() async {
+    @Test func askingAgainForWhatIsLoadingStartsNothingNew() async {
+        ImageStub.reset()
+        ImageStub.delay = 0.3
+        defer { ImageStub.delay = 0 }
+        let cache = Directories().makeCache()
+        let warmer = lookAhead(cache)
+        let ids = (0..<5).map { "w\($0)" }
+        await warmer.warmAhead(targets: targets(ids), source: "S")
+        await warmer.warmAhead(targets: targets(ids), source: "S")
+        await warmer.warmAhead(targets: targets(Array(ids.dropFirst())), source: "S")
+        #expect(await warmer.aheadLoadsStarted == 5)
+        #expect(await waitFor { ids.dropFirst().allSatisfy { cache.image(for: coverURL($0)) != nil } })
+    }
+
+    @Test func whatTheScrollHasLeftBehindIsNotDownloaded() async {
+        ImageStub.reset()
+        ImageStub.delay = 0.3
+        defer { ImageStub.delay = 0 }
+        let cache = Directories().makeCache()
+        let warmer = lookAhead(cache)
+        let passed = (0..<10).map { "p\($0)" }
+        await warmer.warmAhead(targets: targets(passed), source: "S")
+        try? await Task.sleep(for: .milliseconds(100))
+        await warmer.warmAhead(targets: targets(["next"]), source: "S")
+        #expect(await waitFor { cache.image(for: coverURL("next")) != nil })
+        try? await Task.sleep(for: .milliseconds(500))
+        // The three that were under way, and the one wanted now; the seven queued were dropped.
+        #expect(ImageStub.requestCount == 4)
+    }
+
+    @Test func anImageTheCacheHasLostIsWarmedAgain() async {
         ImageStub.reset()
         let dirs = Directories()
         await dirs.makeCache().load(coverURL("b1"))
         let cache = dirs.makeCache(pinnedCostLimit: 0)           // nothing pinned: a purge loses it
-        let warmer = ImageWarmer(defaults: UserDefaults(suiteName: "w-\(UUID().uuidString)")!, cache: cache, scale: { 3 })
-        let targets = [ImageWarmer.Target(url: coverURL("b1"), maxPixelSize: ImageCache.standardMaxPixelSize)]
+        let warmer = lookAhead(cache)
 
-        await warmer.warmAhead(targets: targets, source: "S")
-        _ = await waitFor { cache.image(for: coverURL("b1")) != nil }
-        await warmer.cancel()
+        await warmer.warmAhead(targets: targets(["b1"]), source: "S")
+        #expect(await waitFor { cache.image(for: coverURL("b1")) != nil })
         cache.simulateSystemPurge()
-        await warmer.memoryWasPurged()
+        await warmer.warmAhead(targets: targets(["b1"]), source: "S")
+        #expect(await waitFor { cache.image(for: coverURL("b1")) != nil })
+    }
 
-        await warmer.warmAhead(targets: targets, source: "S")
-        #expect(await warmer.prefetchBatchesStarted == 2)
+    @Test func aShortSetOfThumbnailsIsAllDecodedAndALongOneIsLeftAlone() async {
+        ImageStub.reset()
+        let cache = Directories().makeCache()
+        let warmer = lookAhead(cache)
+        // Rows sharing covers: each is asked for once.
+        let few = targets((0..<20).map { "few-\($0 % 4)" })
+        await warmer.warmWholeList(source: "L", targets: { few })
+        #expect(await waitFor { few.allSatisfy { cache.image(for: $0.url, maxPixelSize: $0.maxPixelSize) != nil } })
+        #expect(ImageStub.requestCount == 4)
+
+        ImageStub.reset()
+        let many = targets((0...ImageWarmer.wholeListLimit).map { "many-\($0)" })
+        await warmer.warmWholeList(source: "L", targets: { many })
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(ImageStub.requestCount == 0)
+    }
+
+    @Test func aWholeListIsDecodedDuringAScrollToo() async {
+        ImageStub.reset()
+        ScrollActivity.shared.set(scrolling: true)
+        defer { ScrollActivity.shared.set(scrolling: false) }
+        let cache = Directories().makeCache()
+        let list = targets(["during-1", "during-2"])
+        await lookAhead(cache).warmWholeList(source: "L", targets: { list })
+        #expect(await waitFor { list.allSatisfy { cache.image(for: $0.url, maxPixelSize: $0.maxPixelSize) != nil } })
+    }
+
+    @Test func anImageThatCannotBeHadIsNotAskedForByEveryRow() async {
+        ImageStub.reset(status: 404)
+        let warmer = lookAhead(Directories().makeCache())
+        await warmer.warmAhead(targets: targets(["gone"]), source: "S")
+        #expect(await waitFor { ImageStub.requestCount == 1 })
+        try? await Task.sleep(for: .milliseconds(200))
+        await warmer.warmAhead(targets: targets(["gone"]), source: "S")
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(ImageStub.requestCount == 1)
+        // Coming back to the app gives it another chance.
+        await warmer.cancel()
+        await warmer.warmAhead(targets: targets(["gone"]), source: "S")
+        #expect(await waitFor { ImageStub.requestCount == 2 })
     }
 
     private func waitFor(_ condition: () -> Bool) async -> Bool {
@@ -991,5 +1032,147 @@ extension ImageCacheTests {
             try? await Task.sleep(for: .milliseconds(10))
         }
         return condition()
+    }
+}
+
+@MainActor
+struct ScrollStateTests {
+    @Test func rowsTakeTurnsOnceTheListHasRested() async {
+        let state = ScrollState()
+        defer { state.set(scrolling: false) }
+        let start = ContinuousClock.now
+        async let first = state.waitForTurn()
+        async let second = state.waitForTurn()
+        async let third = state.waitForTurn()
+        let turns = await [first, second, third]
+        #expect(turns == [true, true, true])
+        #expect(ContinuousClock.now - start >= ScrollState.settleDelay + ScrollState.turnSpacing * 2)
+    }
+
+    @Test func aNewScrollTakesTheTurnAway() async {
+        let state = ScrollState()
+        defer { state.set(scrolling: false) }
+        let waiting = Task { await state.waitForTurn() }
+        // At once, whether or not it has begun to wait: a busy machine mustn't let the turn come
+        // first.
+        await Task.yield()
+        state.set(scrolling: true)
+        #expect(await waiting.value == false)
+    }
+}
+
+@MainActor
+struct ListPrefetcherTests {
+    @Test func thePlanIsMostlyAheadAndFillsUpAtTheEnds() {
+        let total = ListPrefetcher.Window.rows.ahead + ListPrefetcher.Window.rows.behind
+        let middle = ListPrefetcher.plan(from: 100, count: 200)
+        #expect(middle == [100] + (1...ListPrefetcher.Window.rows.ahead).map { 100 + $0 }
+            + (1...ListPrefetcher.Window.rows.behind).map { 100 - $0 })
+        #expect(ListPrefetcher.plan(from: 100, direction: -1, count: 200).prefix(3) == [100, 99, 98])
+        #expect(ListPrefetcher().rows(appearing: 0, of: 100) == Array(0...total))
+        // Looking up from near the top: the rows below get what the ones above can't use.
+        let top = ListPrefetcher.plan(from: 3, direction: -1, count: 100)
+        #expect(Set(top) == Set(0...total))
+        #expect(top.prefix(4) == [3, 2, 1, 0])
+        #expect(ListPrefetcher.plan(from: 50, count: 52).count == 1 + total)
+        #expect(ListPrefetcher.plan(from: 2, count: 4).sorted() == [0, 1, 2, 3])
+        #expect(ListPrefetcher.plan(from: 0, count: 0).isEmpty)
+    }
+
+    @Test func itPlansAgainEveryFewRowsAndWhenTheRowsChange() {
+        let prefetcher = ListPrefetcher()
+        #expect(prefetcher.rows(appearing: 10, of: 100) != nil)
+        for index in 11..<(10 + ListPrefetcher.stride) {
+            #expect(prefetcher.rows(appearing: index, of: 100) == nil)
+        }
+        #expect(prefetcher.rows(appearing: 10 + ListPrefetcher.stride, of: 100) != nil)
+        #expect(prefetcher.rows(appearing: 11 + ListPrefetcher.stride, of: 99) != nil)
+        prefetcher.reset()
+        #expect(prefetcher.rows(appearing: 11 + ListPrefetcher.stride, of: 99) != nil)
+    }
+
+    @Test func theLookAheadTurnsRoundWithTheScroll() {
+        let prefetcher = ListPrefetcher()
+        for index in 40...50 { _ = prefetcher.rows(appearing: index, of: 200) }
+        // One row out of order changes nothing.
+        #expect(prefetcher.rows(appearing: 49, of: 200) == nil)
+        let turned = prefetcher.rows(appearing: 48, of: 200)
+        #expect(turned?.prefix(3) == [48, 47, 46])
+        // A jump to the top looks down the list again.
+        let top = prefetcher.rows(appearing: 0, of: 200)
+        #expect(top?.prefix(3) == [0, 1, 2])
+    }
+}
+
+/// An extension of `ImageCacheTests` for the same reason as the others: the stub's counter is shared.
+extension ImageCacheTests {
+    private func backfill(_ cache: ImageCache, _ ids: [String], allowed: Bool = true) -> ArtworkBackfill {
+        ArtworkBackfill(
+            cache: cache, isAllowed: { allowed },
+            thumbnails: { ids.map { coverURL($0, size: 132) } }, delay: .zero
+        )
+    }
+
+    @Test func theBackgroundFillSavesWhatIsMissingAndDecodesNothing() async {
+        ImageStub.reset()
+        let dirs = Directories()
+        await dirs.makeCache().load(coverURL("f1", size: 132))
+        ImageStub.reset()
+        let cache = dirs.makeCache()
+        let fill = backfill(cache, ["f1", "f2", "f3"])
+        await fill.request()
+        await fill.finish()
+        #expect(ImageStub.requestCount == 2)
+        #expect(cache.isSaved(coverURL("f2", size: 132)))
+        #expect(cache.isSaved(coverURL("f3", size: 132)))
+        #expect(cache.image(for: coverURL("f3", size: 132)) == nil)
+        // The next pass finds everything there.
+        await fill.request()
+        await fill.finish()
+        #expect(ImageStub.requestCount == 2)
+    }
+
+    @Test func nothingIsFilledWhereTheNetworkDoesNotAllowIt() async {
+        ImageStub.reset()
+        let fill = backfill(Directories().makeCache(), ["g1", "g2"], allowed: false)
+        await fill.request()
+        await fill.finish()
+        #expect(ImageStub.requestCount == 0)
+    }
+
+    @Test func theFillGivesUpWhenTheServerKeepsFailing() async {
+        ImageStub.reset(status: 500)
+        let fill = backfill(Directories().makeCache(), (0..<20).map { "h\($0)" })
+        await fill.request()
+        await fill.finish()
+        #expect(ImageStub.requestCount == 6)
+    }
+}
+
+struct ArtworkBackfillPlanTests {
+    @Test func eachRowImageIsPlannedOnce() {
+        let songs = ["s1", "s2"].map { id in
+            Child(
+                id: FlexibleID(id), title: id, album: nil, artist: nil, track: nil, year: nil, genre: nil,
+                coverArt: "mf-\(id)", size: nil, contentType: nil, suffix: nil, duration: nil, bitRate: nil,
+                discNumber: nil, starred: nil, albumId: "a", artistId: nil, replayGain: nil
+            )
+        }
+        let album = AlbumID3(
+            id: "a", name: "a", artist: nil, artistId: nil, coverArt: "al-a", songCount: 2, duration: 2,
+            playCount: nil, created: nil, starred: nil, year: nil, genre: nil, userRating: nil
+        )
+        func plan(_ songs: [Child], albumCovers: Bool) -> [ArtworkRequest] {
+            ArtworkBackfill.requests(
+                songs: songs, albums: [album], artists: [], playlists: [], scale: 3,
+                albumCoversOnSongs: albumCovers, songArtwork: { albumCovers ? "al-a" : $0.coverArt ?? "" }
+            )
+        }
+        #expect(plan(songs, albumCovers: true) == [.songRow("al-a", scale: 3), .albumRow("al-a", scale: 3)])
+        // Before the song list has been fetched, its rows' covers are known all the same.
+        #expect(plan([], albumCovers: true) == [.songRow("al-a", scale: 3), .albumRow("al-a", scale: 3)])
+        #expect(plan(songs, albumCovers: false) == [
+            .songRow("mf-s1", scale: 3), .songRow("mf-s2", scale: 3), .albumRow("al-a", scale: 3),
+        ])
     }
 }

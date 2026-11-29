@@ -116,7 +116,7 @@ struct AddAlbumToPlaylistSheet: View {
             }
         } label: {
             HStack(spacing: 12) {
-                PlaylistRow(playlist: playlist, preparesPlaylistScreen: false, displayScale: displayScale)
+                PlaylistRow(playlist: playlist, displayScale: displayScale)
                 Spacer(minLength: 0)
                 Image(systemName: coverage.symbol)
                     .font(.system(size: 22))

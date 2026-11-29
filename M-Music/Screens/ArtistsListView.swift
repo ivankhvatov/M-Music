@@ -60,10 +60,13 @@ struct ArtistsListView: View {
     @State private var hasLoadedOnce = false
     /// Keeps the content hidden on first open until the first screenful's images are in memory.
     @State private var imageReadiness = ImageReadiness()
-    /// Where each displayed row is, for warming the ones below a row that scrolls into view.
-    @State private var rowPositions = RowPositions()
     /// Where the user last was, to warm around on resume — see `onAppResume`.
     @State private var lastSeen = LastSeenIndex()
+    /// Which rows to warm as the list scrolls.
+    @State private var prefetcher = ListPrefetcher()
+
+    /// The artist whose screen is open.
+    @State private var route: ArtistID3?
 
     @AppStorage("artistsList.filterOption") private var filterOptionStorage = ArtistFilterOption.all.storageKey
     @AppStorage("artistsList.sortOrder") private var sortOrderStorage = ArtistSortOrder.ascending.storageKey
@@ -109,21 +112,22 @@ struct ArtistsListView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List {
-                    ForEach(displayedArtists) { artist in
-                        NavigationLink(destination: LazyDestination { ArtistAlbumsView(artist: artist) }) {
-                            ArtistRow(artist: artist, displayScale: displayScale)
-                        }
-                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                        .disabled(!isAvailable(artist))
-                        .onAppear { warmAhead(after: artist) }
-                    }
-                }
-                .listStyle(.plain)
+                // UIKit's list rather than SwiftUI's — see `NativeList`.
+                NativeList(
+                    items: displayedArtists,
+                    id: { $0.id.raw },
+                    row: { .media(MediaRows.artist($0, displayScale: displayScale)) },
+                    onRowAppear: { warmAhead(row: $0) },
+                    onSelect: { route = $0 },
+                    onRefresh: { await performRefresh(force: true) }
+                )
+                .ignoresSafeArea()
             }
         }
-        .refreshable { await performRefresh(force: true) }
-        .onAppResume { warmAround(lastSeen.index) }
+        .navigationDestination(item: $route) { artist in
+            LazyDestination { ArtistAlbumsView(artist: artist) }
+        }
+        .onAppResume { warm(ListPrefetcher.plan(from: lastSeen.index, count: displayedArtists.count)) }
         .navigationTitle("Artists")
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
         .toolbar {
@@ -183,22 +187,19 @@ struct ArtistsListView: View {
         })
     }
 
-    private func artworkRequests(for artists: ArraySlice<ArtistID3>) -> [ArtworkRequest] {
+    private func artworkRequests(for artists: some Sequence<ArtistID3>) -> [ArtworkRequest] {
         artists.map { ArtworkRequest.artistRow($0.coverArt ?? $0.id.raw, scale: displayScale) }
     }
 
-    /// A row scrolled into view: warm the ones just below it, so a fast scroll finds them ready.
-    private func warmAhead(after artist: ArtistID3) {
-        guard let index = rowPositions.position(of: artist.id.raw),
-              displayedArtists.indices.contains(index), displayedArtists[index].id == artist.id else { return }
+    /// A row scrolled into view: warm the ones ahead of it, so a fast scroll finds them ready.
+    private func warmAhead(row index: Int) {
+        guard displayedArtists.indices.contains(index) else { return }
         lastSeen.index = index
-        if lastSeen.shouldWarm(at: index, of: displayedArtists.count) { warmAround(index) }
+        if let rows = prefetcher.rows(appearing: index, of: displayedArtists.count) { warm(rows) }
     }
 
-    /// Warms the images around `index` — also after the app resumes, where the user left off.
-    private func warmAround(_ index: Int) {
-        guard displayedArtists.indices.contains(index) else { return }
-        let requests = artworkRequests(for: ArraySlice(ImageWarmer.neighbors(of: index, in: displayedArtists, count: ImageWarmer.scrollAheadCount)))
+    private func warm(_ rows: [Int]) {
+        let requests = artworkRequests(for: rows.map { displayedArtists[$0] })
         guard !requests.isEmpty else { return }
         Task { await ImageWarmer.shared.warmAhead(requests, source: "artists") }
     }
@@ -206,8 +207,7 @@ struct ArtistsListView: View {
     /// Tells `ImageWarmer` what this screen shows first, so its artwork is decoded ahead of the
     /// next visit (a search's results aren't what the screen normally opens with).
     private func rememberFirstScreenful() {
-        lastSeen.forgetWarmed()
-        rowPositions.update(ids: displayedArtists.map { $0.id.raw })
+        prefetcher.reset()
         let requests = artworkRequests(for: displayedArtists.prefix(ImageWarmer.manifestLimit))
         imageReadiness.require(requests)
         guard searchText.isEmpty else { return }
@@ -319,76 +319,6 @@ struct ArtistsListView: View {
                     loadError = error.localizedDescription
                 }
             }
-        }
-    }
-
-    /// Same expression `ArtistRow` computes internally for its own dimming — this is the only
-    /// way to also `.disabled(...)` the `NavigationLink` it's the label of.
-    private func isAvailable(_ artist: ArtistID3) -> Bool {
-        networkMonitor.isOnline || downloads.hasDownloadedSong(byArtist: artist.name)
-    }
-}
-
-struct ArtistRow: View {
-    let artist: ArtistID3
-    /// A second line under the name — the search screen says "Artist" there.
-    var subtitle: String? = nil
-
-    @State private var artworkURL: URL?
-
-    private let rowArtworkSize: CGFloat
-
-    /// Requests the row-sized thumbnail, not the full picture the artist's own screen uses — a
-    /// 48pt avatar has no use for the original, and a small download is also what the permanent
-    /// cache saves for artists with downloaded songs (see `DownloadedArtwork`).
-    init(artist: ArtistID3, subtitle: String? = nil, artworkSize: CGFloat = ImageCache.RowArtwork.artist, displayScale: CGFloat) {
-        self.artist = artist
-        self.rowArtworkSize = artworkSize
-        self.subtitle = subtitle
-        _artworkURL = State(initialValue: ArtworkRequest.artistRow(artist.coverArt ?? artist.id.raw, scale: displayScale, points: artworkSize).url)
-    }
-
-    @ObservedObject private var downloads = DownloadStore.shared
-    @ObservedObject private var networkMonitor = NetworkMonitor.shared
-
-    var body: some View {
-        HStack(spacing: 16) {
-            CachedAsyncImage(url: artworkURL, maxPixelSize: ImageCache.avatarMaxPixelSize) { image in
-                image
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } placeholder: {
-                Circle()
-                    .fill(Color.secondary.opacity(0.15))
-                    .overlay {
-                        Image(systemName: "music.mic")
-                            .foregroundStyle(.secondary)
-                    }
-            }
-            .frame(width: rowArtworkSize, height: rowArtworkSize)
-            .clipShape(Circle())
-
-            if let subtitle {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(artist.name)
-                        .font(.system(size: 18))
-                        .lineLimit(1)
-                    Text(verbatim: subtitle)
-                        .font(.system(size: 14))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            } else {
-                Text(artist.name)
-                    .font(.body)
-            }
-        }
-        .dimmedIfUnavailable(networkMonitor.isOnline || downloads.hasDownloadedSong(byArtist: artist.name))
-        // The artist's own screen opens with its picture and first albums' covers already
-        // decoded: fetched and decoded once the row has stayed on screen a moment — see
-        // `ImageWarmer`. Keyed to `artist.id` so a reused cell cancels the stale one.
-        .task(id: artist.id) {
-            await ImageWarmer.shared.warmArtist(id: artist.id.raw, artworkId: artist.coverArt ?? artist.id.raw)
         }
     }
 }

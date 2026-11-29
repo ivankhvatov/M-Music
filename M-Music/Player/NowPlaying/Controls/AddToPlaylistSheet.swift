@@ -84,7 +84,7 @@ struct AddToPlaylistSheet: View {
             }
         } label: {
             HStack(spacing: 12) {
-                PlaylistRow(playlist: playlist, preparesPlaylistScreen: false, displayScale: displayScale)
+                PlaylistRow(playlist: playlist, displayScale: displayScale)
                 Spacer(minLength: 0)
                 Image(systemName: contains ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 22))

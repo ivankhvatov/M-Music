@@ -83,7 +83,10 @@ struct CompactChrome: View {
             // something has changed since the last expand (see `republishForExpandIfNeeded`).
             var instant = Transaction()
             instant.disablesAnimations = true
-            withTransaction(instant) { player.republishForExpandIfNeeded() }
+            withTransaction(instant) {
+                player.republishForExpandIfNeeded()
+                PlayerQueueState.shared.refreshIfChanged()
+            }
             PlayerPresentation.shared.expand()
         }
         .onGeometryChange(

@@ -64,13 +64,13 @@ struct SongsListView: View {
     private let client = SubsonicClient.shared
     /// Not `@ObservedObject`: this view only ever calls a method on it (`play(_:)` below), never
     /// reads a `@Published` property in `body` — observing it would re-run this view's full
-    /// filter+sort over the entire library on every playback tick. `SongRow` observes it instead,
-    /// scoped to just the currently-visible rows.
+    /// filter+sort over the entire library on every playback tick. The list watches for the playing
+    /// song itself (`NativeList`).
     private let player = PlayerManager.shared
-    /// None of these three is `@ObservedObject`: observing them re-ran this whole body — a
-    /// `ForEach` over the entire library, identity-diffed on every pass — on every download
-    /// progress tick, connectivity change or star. The screen reacts through the `.onReceive`s
-    /// below, and the per-row `.disabled` lives in `SongListRow`, which only visible rows build.
+    /// None of these three is `@ObservedObject`: observing them re-ran this whole body — over
+    /// the entire library — on every download progress tick, connectivity change or star. The
+    /// screen reacts through the `.onReceive`s below, and the list watches what its rows show
+    /// (`NativeList`).
     private let starStore = StarStore.shared
     private let downloads = DownloadStore.shared
     private let networkMonitor = NetworkMonitor.shared
@@ -118,16 +118,14 @@ struct SongsListView: View {
     @State private var sortedSongs: [Child] = []
     /// Keeps the content hidden on first open until the first screenful's images are in memory.
     @State private var imageReadiness = ImageReadiness()
-    /// Where each displayed row is, for warming the ones below a row that scrolls into view.
-    @State private var rowPositions = RowPositions()
     /// Where the user last was, to warm around on resume — see `onAppResume`.
     @State private var lastSeen = LastSeenIndex()
+    /// Which rows to warm as the list scrolls.
+    @State private var prefetcher = ListPrefetcher()
     /// Sorts/filters off the main actor — see `OffMainDeriver`.
     @State private var deriver = OffMainDeriver()
-
-    /// Point size artwork renders at in a row — the server is asked to downscale to this times
-    /// `displayScale` rather than sending full-size cover art for a 44x44 thumbnail.
-    private let rowArtworkSize: CGFloat = ImageCache.RowArtwork.song
+    /// The song the "Add to playlist" sheet is open for.
+    @State private var songToAdd: Child?
 
     var body: some View {
         Group {
@@ -152,27 +150,13 @@ struct SongsListView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List {
-                    actionButtons
-                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                        .listRowSeparator(.hidden)
-
-                    ForEach(displayedSongs) { track in
-                        SongListRow(
-                            track: track,
-                            rowArtworkSize: rowArtworkSize,
-                            displayScale: displayScale,
-                            onPlay: { play(track) }
-                        )
-                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                        .onAppear { warmAhead(after: track) }
-                    }
-                }
-                .listStyle(.plain)
+                // UIKit's list rather than SwiftUI's — see `NativeList`.
+                songsList
+                    .ignoresSafeArea()
             }
         }
-        .refreshable { await performRefresh(force: true) }
-        .onAppResume { warmAround(lastSeen.index) }
+        .addToPlaylistSheet(for: $songToAdd)
+        .onAppResume { warm(ListPrefetcher.plan(from: lastSeen.index, count: displayedSongs.count)) }
         .navigationTitle("Songs")
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
         .toolbar {
@@ -180,6 +164,10 @@ struct SongsListView: View {
             sortButton
         }
         .task { await refresh() }
+        // Which covers the rows show has changed (see `ListArtwork`): what's warmed follows.
+        .onReceive(NotificationCenter.default.publisher(for: ListArtwork.didChange)) { _ in
+            if !displayedSongs.isEmpty { rememberFirstScreenful() }
+        }
         // A burst of keystrokes coalesces into one filter pass (the delay is inside `recompute`).
         .onChange(of: searchText) { recompute(debounced: true) }
         .onChange(of: filterOptionStorage) { recompute() }
@@ -218,6 +206,24 @@ struct SongsListView: View {
         let queue = playableSongs
         guard !queue.isEmpty else { return }
         player.playShuffled(queue: queue, origin: .songs)
+    }
+
+    private var songsList: some View {
+        NativeList(
+            items: displayedSongs,
+            id: { $0.id.raw },
+            row: { song in
+                .song(SongRows.content(
+                    for: song, displayScale: displayScale,
+                    isPlaying: player.currentTrack?.id == song.id
+                ))
+            },
+            above: [NativeListView(id: "buttons", view: AnyView(actionButtons))],
+            onRowAppear: { warmAhead(row: $0) },
+            onSelect: { play($0) },
+            onRefresh: { await performRefresh(force: true) },
+            menu: { song in SongRows.menu(for: song, addToPlaylist: { songToAdd = song }) }
+        )
     }
 
     /// Same look as `ArtistAlbumsView.actionButtons`: two capsules sharing the row's width. They
@@ -299,21 +305,21 @@ struct SongsListView: View {
 
     private func artworkRequests(for songs: ArraySlice<Child>) -> [ArtworkRequest] {
         let scale = displayScale
-        return songs.map { ArtworkRequest.songRow(ArtworkRequest.artworkId(of: $0), scale: scale) }
+        return songs.map { ArtworkRequest.songRow(ListArtwork.shared.artworkId(for: $0), scale: scale) }
     }
 
-    /// A row scrolled into view: warm the ones just below it, so a fast scroll finds them ready.
-    private func warmAhead(after track: Child) {
-        guard let index = rowPositions.position(of: track.id.raw),
-              displayedSongs.indices.contains(index), displayedSongs[index].id == track.id else { return }
-        lastSeen.index = index
-        if lastSeen.shouldWarm(at: index, of: displayedSongs.count) { warmAround(index) }
-    }
-
-    /// Warms the images around `index` — also after the app resumes, where the user left off.
-    private func warmAround(_ index: Int) {
+    /// A row scrolled into view: warm the ones ahead of it, so a fast scroll finds them ready.
+    private func warmAhead(row index: Int) {
         guard displayedSongs.indices.contains(index) else { return }
-        let requests = artworkRequests(for: ArraySlice(ImageWarmer.neighbors(of: index, in: displayedSongs, count: ImageWarmer.scrollAheadCount)))
+        lastSeen.index = index
+        if let rows = prefetcher.rows(appearing: index, of: displayedSongs.count) { warm(rows) }
+    }
+
+    private func warm(_ rows: [Int]) {
+        let scale = displayScale
+        let requests = rows.map { row in
+            ArtworkRequest.songRow(ListArtwork.shared.artworkId(for: displayedSongs[row]), scale: scale)
+        }
         guard !requests.isEmpty else { return }
         Task { await ImageWarmer.shared.warmAhead(requests, source: "songs") }
     }
@@ -321,12 +327,18 @@ struct SongsListView: View {
     /// Tells `ImageWarmer` what this screen shows first, so its artwork is decoded ahead of the
     /// next visit (a search's results aren't what the screen normally opens with).
     private func rememberFirstScreenful() {
-        lastSeen.forgetWarmed()
-        rowPositions.update(ids: displayedSongs.map { $0.id.raw })
+        prefetcher.reset()
         let requests = artworkRequests(for: displayedSongs.prefix(ImageWarmer.manifestLimit))
         imageReadiness.require(requests)
         guard searchText.isEmpty else { return }
-        Task { await ImageWarmer.shared.remember(.songs, requests) }
+        let songs = displayedSongs
+        let scale = displayScale
+        Task {
+            await ImageWarmer.shared.remember(.songs, requests)
+            await ImageWarmer.shared.warmWholeList(source: "songs") {
+                songs.map { ArtworkRequest.songRow(ListArtwork.shared.artworkId(for: $0), scale: scale) }
+            }
+        }
     }
 
     private nonisolated static func sorted(_ songs: [Child], _ spec: DerivationSpec) -> [Child] {
@@ -384,6 +396,8 @@ struct SongsListView: View {
         if !hasLoadedOnce {
             isLoading = true
         }
+        // Before the first rows ask for their covers.
+        await ListArtwork.shared.prepare()
         await performRefresh()
     }
 
@@ -462,31 +476,6 @@ struct SongsListView: View {
     }
 }
 
-/// One tappable row of the songs list. Owns the observation of download and network state needed to
-/// disable itself, so only the rows actually on screen react to it — the screen itself observes
-/// neither (see `SongsListView`).
-private struct SongListRow: View {
-    let track: Child
-    let rowArtworkSize: CGFloat
-    let displayScale: CGFloat
-    let onPlay: () -> Void
-
-    @ObservedObject private var downloads = DownloadStore.shared
-    @ObservedObject private var networkMonitor = NetworkMonitor.shared
-
-    var body: some View {
-        Button(action: onPlay) {
-            SongRow(
-                track: track, rowArtworkSize: rowArtworkSize, displayScale: displayScale,
-                showsGoToActions: true, showsAddToPlaylist: true
-            )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!(networkMonitor.isOnline || downloads.isDownloaded(track.id.raw)))
-    }
-}
-
 /// A single song row's content (artwork, title/artist, download status, overflow menu). A real
 /// `View` type — not just a function on `SongsListView` — so it can own its own `@ObservedObject`
 /// subscriptions: `List`/`ForEach` only materializes visible rows, so a `PlayerManager` playback
@@ -531,18 +520,8 @@ struct SongRow: View {
     let track: Child
     let rowArtworkSize: CGFloat
     let displayScale: CGFloat
-    /// Shows a drag-handle glyph in place of the download status and song menu — for the player's
-    /// queue list, where those don't apply.
-    let showsReorderHandle: Bool
-    /// Forwards the reorder handle's drag gesture up to `PlayerQueueList`, which owns the
-    /// dragged-row state and does the actual reordering.
-    var onReorderDragChanged: ((PanGesture.Value) -> Void)?
-    var onReorderDragEnded: (() -> Void)?
-    /// What tapping the row (not its handle) does, if it does anything: the queue list's rows play
-    /// from there. Rows in the lists are tapped through their own button, and leave this unset.
-    var onTap: (() -> Void)?
     /// Whether the artwork is darkened and gets the playing indicator while this is the track
-    /// that's playing. Not in the queue list, whose rows are what's still to play.
+    /// that's playing.
     var showsPlayingIndicator = true
     /// The playlist whose tracklist this row is in, if any — see `SongNowPlayingOverlay`.
     var playlistId: String?
@@ -558,24 +537,23 @@ struct SongRow: View {
     /// Replaces the artist line — the search screen puts the item type there.
     var subtitle: String?
 
-    private let client = SubsonicClient.shared
     @ObservedObject private var downloads = DownloadStore.shared
     @ObservedObject private var networkMonitor = NetworkMonitor.shared
 
-    /// Resolved once, in `init` — `coverArtURL` signs every call with a fresh random token, so
-    /// recomputing it inline in `body` would hand `CachedAsyncImage` a "new" URL (and restart its
-    /// load task) on every one of this row's re-renders, even though it's the same image every
-    /// time. Mirrors the fix already applied to `AlbumView`'s artwork URL.
-    @State private var artworkURL: URL?
+    /// The same URL on every evaluation for the same cover: `ArtworkRequest.url` is memoized, so
+    /// `CachedAsyncImage` doesn't see a "new" one (and restart its load) on each re-render.
+    private var artworkURL: URL? {
+        // Read here so that a change of what rows show (see `ListArtwork`) redraws this one.
+        _ = ListArtworkChanges.shared.revision
+        return ArtworkRequest.songRow(
+            ListArtwork.shared.artworkId(for: track), scale: displayScale, points: rowArtworkSize
+        ).url
+    }
 
     init(
         track: Child,
         rowArtworkSize: CGFloat,
         displayScale: CGFloat,
-        showsReorderHandle: Bool = false,
-        onReorderDragChanged: ((PanGesture.Value) -> Void)? = nil,
-        onReorderDragEnded: (() -> Void)? = nil,
-        onTap: (() -> Void)? = nil,
         showsPlayingIndicator: Bool = true,
         playlistId: String? = nil,
         onRemoveFromPlaylist: (() -> Void)? = nil,
@@ -588,17 +566,12 @@ struct SongRow: View {
         self.subtitle = subtitle
         self.rowArtworkSize = rowArtworkSize
         self.displayScale = displayScale
-        self.showsReorderHandle = showsReorderHandle
-        self.onReorderDragChanged = onReorderDragChanged
-        self.onReorderDragEnded = onReorderDragEnded
-        self.onTap = onTap
         self.showsPlayingIndicator = showsPlayingIndicator
         self.playlistId = playlistId
         self.onRemoveFromPlaylist = onRemoveFromPlaylist
         self.showsGoToActions = showsGoToActions
         self.showsAddToPlaylist = showsAddToPlaylist
         self.showsTrailingActions = showsTrailingActions
-        _artworkURL = State(initialValue: ArtworkRequest.songRow(ArtworkRequest.artworkId(of: track), scale: displayScale, points: rowArtworkSize).url)
     }
 
     var body: some View {
@@ -620,42 +593,27 @@ struct SongRow: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                // The queue's compact rows (the ones with the handle) keep to one line each.
-                .lineLimit(showsReorderHandle ? 1 : nil)
             }
             // Dims just the artwork/title — not the indicator or menu below, which should stay
             // fully legible/actionable (e.g. still show a download in progress, or let the user
             // start one) regardless of this track's current download state. Nothing is ever
             // "unavailable" while online — everything can still stream.
             .dimmedIfUnavailable(networkMonitor.isOnline || downloads.isDownloaded(track.id.raw))
-            .modifier(TapIfAvailable(
-                isAvailable: networkMonitor.isOnline || downloads.isDownloaded(track.id.raw),
-                action: onTap
-            ))
 
             Spacer()
 
-            if showsReorderHandle {
-                Image(systemName: "line.3.horizontal")
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 22))
-                    // No fixed width: a wider tap-target box here would leave empty space past
-                    // the glyph before the row's trailing edge, where the download symbol would
-                    // otherwise sit — the glyph should hug the edge instead.
-                    .frame(height: 20)
-                    .contentShape(.rect)
-                    .gesture(
-                        PanGesture(
-                            onChange: { onReorderDragChanged?($0) },
-                            onEnd: { _ in onReorderDragEnded?() },
-                            priorityName: PanGesture.reorderHandleTag
-                        )
+            if showsTrailingActions {
+                SongDownloadStatus(songId: track.id.raw)
+                // The menu is built only once the list is at rest: it's much of what a row costs,
+                // and a touch during a scroll only stops the scroll.
+                DeferredWhileScrolling {
+                    SongTrailingActions(
+                        track: track, showsGoToActions: showsGoToActions, showsAddToPlaylist: showsAddToPlaylist,
+                        onRemoveFromPlaylist: onRemoveFromPlaylist
                     )
-            } else if showsTrailingActions {
-                SongTrailingActions(
-                    track: track, showsGoToActions: showsGoToActions, showsAddToPlaylist: showsAddToPlaylist,
-                    onRemoveFromPlaylist: onRemoveFromPlaylist
-                )
+                } placeholder: {
+                    SongMenuLabel()
+                }
             }
         }
     }
@@ -693,30 +651,10 @@ struct SongRow: View {
     }
 }
 
-/// Makes a row's content tappable when it has something to do — and, like the lists' rows, not
-/// when the song can't be played (offline, and not downloaded). Leaves the content as it is
-/// otherwise, so rows inside a button of their own keep getting their taps.
-private struct TapIfAvailable: ViewModifier {
-    let isAvailable: Bool
-    let action: (() -> Void)?
-
-    func body(content: Content) -> some View {
-        if let action {
-            content
-                .contentShape(.rect)
-                .onTapGesture { if isAvailable { action() } }
-        } else {
-            content
-        }
-    }
-}
-
-/// The download status indicator + song menu shown at the trailing edge of a full (non-reorder-
-/// handle) `SongRow`. Split out so its `starStore` subscription — used only by the menu's
-/// favorite toggle — and this view's own `downloads` subscription don't exist at all when
-/// `SongRow` is in reorder-handle mode, where it's reconstructed on every drag gesture callback
-/// for the actively-dragged row. Mirrors `SongNowPlayingOverlay`: a leaf view scoped to exactly
-/// what it reads.
+/// The song menu at the trailing edge of a `SongRow`. Split out so its `starStore` subscription —
+/// used only by the menu's favorite toggle — and this view's own `downloads` subscription don't
+/// exist at all in a row without trailing actions. Mirrors `SongNowPlayingOverlay`: a leaf view
+/// scoped to exactly what it reads.
 private struct SongTrailingActions: View {
     let track: Child
     var showsGoToActions = false
@@ -735,21 +673,18 @@ private struct SongTrailingActions: View {
     @ObservedObject private var downloadActivity = DownloadActivityStore.shared
 
     var body: some View {
-        Group {
-            SongDownloadStatus(songId: track.id.raw)
-            songMenu
-        }
-        .sheet(item: $songToAdd) { song in
-            AddToPlaylistSheet(song: song) { playlist in addToPlaylist(song, playlist) }
-        }
-        .alert("Couldn't add the song to the playlist", isPresented: Binding(
-            get: { addError != nil },
-            set: { if !$0 { addError = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(addError ?? "")
-        }
+        songMenu
+            .sheet(item: $songToAdd) { song in
+                AddToPlaylistSheet(song: song) { playlist in addToPlaylist(song, playlist) }
+            }
+            .alert("Couldn't add the song to the playlist", isPresented: Binding(
+                get: { addError != nil },
+                set: { if !$0 { addError = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(addError ?? "")
+            }
     }
 
     /// Adds to the end of the playlist, after the sheet has closed — so a failure (offline, say) is
@@ -844,12 +779,19 @@ private struct SongTrailingActions: View {
                 }
             }
         } label: {
-            Image(systemName: "ellipsis")
-                .foregroundStyle(.primary)
-                .font(.system(size: 18))
-                .frame(height: 20)
-                .contentShape(Rectangle())
+            SongMenuLabel()
         }
+    }
+}
+
+/// The song menu's button, as it looks — also in a row that doesn't have the menu yet.
+private struct SongMenuLabel: View {
+    var body: some View {
+        Image(systemName: "ellipsis")
+            .foregroundStyle(.primary)
+            .font(.system(size: 18))
+            .frame(height: 20)
+            .contentShape(Rectangle())
     }
 }
 

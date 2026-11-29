@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 /// A screen a result opens.
 private enum SearchRoute: Identifiable, Hashable {
@@ -32,6 +33,8 @@ private final class SearchLookAhead {
     private var showsHistory = false
     private let positions = RowPositions()
     var lastIndex = 0
+    /// Which rows to warm as the list scrolls.
+    let prefetcher = ListPrefetcher()
 
     var requests: [ArtworkRequest] { showsHistory ? history.requests : results.requests }
 
@@ -86,6 +89,8 @@ struct SearchView: View {
     /// The query `results` is for, so "no results" isn't shown for a query still being searched.
     @State private var settledQuery = ""
     @State private var lookAhead = SearchLookAhead()
+    /// The song the "Add to playlist" sheet is open for.
+    @State private var songToAdd: Child?
     /// The screen being opened, once it's ready to be.
     @State private var route: SearchRoute?
     @State private var isOpening = false
@@ -94,11 +99,9 @@ struct SearchView: View {
     @State private var historyTask: Task<Void, Never>?
     @State private var applyGeneration = 0
 
-    /// Rows are a little taller than the library lists': more room around the same artwork.
-    private let rowMinHeight: CGFloat = 56
-    /// One artwork size for every kind of row, and one title and subtitle font (18 and 14pt).
-    private let rowArtworkSize: CGFloat = 56
-    private let rowInsets = EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+    /// One artwork size for every kind of row (see `SongRowLayout.search` and
+    /// `MediaRows.inSearch`).
+    private let rowArtworkSize: CGFloat = SongRowLayout.search.artworkSide
     /// What a very broad query is cut down to.
     private static let resultLimit = 300
     /// How long a burst of keystrokes is waited out before searching, and how long the matches of
@@ -150,55 +153,45 @@ struct SearchView: View {
     }
 
     /// The list is always there, with the empty states drawn over it: swapping it out for them (and
-    /// back) would tear down the rows, and the zoom transition's source with them.
+    /// back) would tear down the rows, and the zoom transition's source with them. UIKit's list
+    /// rather than SwiftUI's — see `NativeList`.
     private var content: some View {
-        List {
-            if showsHistory {
-                Section {
-                    ForEach(history) { item in
-                        row(for: item)
-                            .listRowInsets(rowInsets)
-                            .onAppear { warmAhead(after: item) }
-                            .swipeActions {
-                                Button(role: .destructive) {
-                                    forget(item)
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                            }
-                    }
-                } header: {
-                    HStack {
-                        Text("Recently Searched")
-                            .font(.headline)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        Button("Clear") { clearHistory() }
-                            .font(.subheadline)
-                    }
-                    .textCase(nil)
-                }
-            } else {
-                ForEach(results) { item in
-                    row(for: item)
-                        .listRowInsets(rowInsets)
-                        .onAppear { warmAhead(after: item) }
-                }
-            }
-        }
-        .listStyle(.plain)
+        NativeList(
+            items: showsHistory ? history : results,
+            id: \.id,
+            row: { row(for: $0) },
+            style: NativeListStyle(dismissesKeyboard: true),
+            title: showsHistory ? AnyView(historyTitle) : nil,
+            onRowAppear: { warmAhead(row: $0) },
+            onSelect: { select($0) },
+            menu: { menu(for: $0) },
+            onDelete: showsHistory ? { forget($0) } : nil
+        )
+        .ignoresSafeArea()
         // Whether the field is open can only be read from inside what `searchable` is applied to.
         .background(SearchingReader(isSearching: $isSearching))
-        // Background work holds off while the results are scrolled — see `ScrollActivity`.
-        .onScrollPhaseChange { _, phase in
-            ScrollActivity.shared.set(scrolling: phase != .idle)
+        // Which covers song results show has changed (see `ListArtwork`): what's warmed follows.
+        .onReceive(NotificationCenter.default.publisher(for: ListArtwork.didChange)) { _ in
+            if !isOpening, route == nil { search() }
         }
-        .onDisappear { ScrollActivity.shared.set(scrolling: false) }
         .overlay {
             if results.isEmpty, !trimmedQuery.isEmpty, settledQuery == trimmedQuery {
                 ContentUnavailableView.search(text: trimmedQuery)
             }
         }
+        .addToPlaylistSheet(for: $songToAdd)
+    }
+
+    private var historyTitle: some View {
+        HStack {
+            Text("Recently Searched")
+                .font(.headline)
+                .foregroundStyle(.primary)
+            Spacer()
+            Button("Clear") { clearHistory() }
+                .font(.subheadline)
+        }
+        .textCase(nil)
     }
 
     /// The history is shown while the field is open and empty. A screen being opened from it keeps
@@ -214,47 +207,50 @@ struct SearchView: View {
 
     // MARK: - Rows
 
-    @ViewBuilder
-    private func row(for item: SearchItem) -> some View {
+    private func row(for item: SearchItem) -> NativeRow {
         switch item {
         case .artist(let artist):
-            // A plain push, like the Artists list.
-            SearchResultLink(availability: .artist(name: artist.name), minHeight: rowMinHeight, onOpen: { open(.artist(artist)) }) {
-                ArtistRow(artist: artist, subtitle: String(localized: "Artist"), artworkSize: rowArtworkSize, displayScale: displayScale)
-            }
-
+            return .media(MediaRows.inSearch(MediaRows.artist(
+                artist, displayScale: displayScale, subtitle: String(localized: "Artist"), points: rowArtworkSize
+            )))
         case .album(let album):
-            // Zooms out of the cover, and the album's own screen opens with its header decoded —
-            // see `open`.
-            SearchResultLink(availability: .album(id: album.id.raw), minHeight: rowMinHeight, onOpen: { open(.album(album)) }) {
-                AlbumRow(
-                    album: album, zoomNamespace: albumZoomNamespace,
-                    subtitle: Self.subtitle(kind: Self.albumKind(album), by: album.artist),
-                    artworkSize: rowArtworkSize,
-                    displayScale: displayScale
-                )
-            }
-
+            var row = MediaRows.inSearch(MediaRows.album(
+                album, displayScale: displayScale,
+                subtitle: Self.subtitle(kind: Self.albumKind(album), by: album.artist), points: rowArtworkSize
+            ))
+            row.zoom = ZoomSource(id: album.id, namespace: albumZoomNamespace)
+            return .media(row)
         case .playlist(let playlist):
-            SearchResultLink(availability: .playlist(id: playlist.id.raw), minHeight: rowMinHeight, onOpen: { open(.playlist(playlist)) }) {
-                PlaylistRow(
-                    playlist: playlist, zoomNamespace: playlistZoomNamespace,
-                    subtitle: Self.subtitle(kind: String(localized: "Playlist"), by: playlist.owner),
-                    artworkSize: rowArtworkSize,
-                    displayScale: displayScale
-                )
-            }
-
+            var row = MediaRows.inSearch(MediaRows.playlist(
+                playlist, displayScale: displayScale,
+                subtitle: Self.subtitle(kind: String(localized: "Playlist"), by: playlist.owner),
+                points: rowArtworkSize
+            ))
+            row.zoom = ZoomSource(id: playlist.id, namespace: playlistZoomNamespace)
+            return .media(row)
         case .song(let song):
-            SearchSongRow(
-                track: song,
-                subtitle: Self.subtitle(kind: String(localized: "Song"), by: song.artist),
-                artworkSize: rowArtworkSize,
-                displayScale: displayScale,
-                minHeight: rowMinHeight,
-                onPlay: { play(song) }
-            )
+            return .song(SongRows.content(
+                for: song, displayScale: displayScale, isPlaying: SongRows.isCurrent(song),
+                subtitle: Self.subtitle(kind: String(localized: "Song"), by: song.artist), layout: .search
+            ))
         }
+    }
+
+    /// A tapped result: a song plays, anything else opens its screen. An artist's is a plain push,
+    /// like the Artists list's; an album's or playlist's zooms out of the cover — see `open`.
+    private func select(_ item: SearchItem) {
+        switch item {
+        case .artist(let artist): open(.artist(artist))
+        case .album(let album): open(.album(album))
+        case .playlist(let playlist): open(.playlist(playlist))
+        case .song(let song): play(song)
+        }
+    }
+
+    /// A song result's menu — the songs list's.
+    private func menu(for item: SearchItem) -> [UIMenuElement] {
+        guard case .song(let song) = item else { return [] }
+        return SongRows.menu(for: song, addToPlaylist: { songToAdd = song })
     }
 
     /// Pushes the screen — for an album or playlist, once its header image is decoded. The zoom
@@ -412,17 +408,22 @@ struct SearchView: View {
     // MARK: - Look-ahead
 
     /// A row scrolled into view: warm the ones around it, so a fast scroll finds them ready.
-    private func warmAhead(after item: SearchItem) {
-        guard let index = lookAhead.position(of: item.id) else { return }
+    private func warmAhead(row index: Int) {
         lookAhead.lastIndex = index
-        warmAround(index)
+        if let rows = lookAhead.prefetcher.rows(appearing: index, of: lookAhead.requests.count) { warm(rows) }
     }
 
-    /// Warms the thumbnails around `index` — also after the app resumes, where the user left off.
+    /// Warms the thumbnails from `index` on — new rows are listed, or the app resumed where the
+    /// user left off.
     private func warmAround(_ index: Int) {
+        lookAhead.prefetcher.reset()
+        warm(ListPrefetcher.plan(from: index, count: lookAhead.requests.count))
+    }
+
+    private func warm(_ rows: [Int]) {
         let requests = lookAhead.requests
-        guard requests.indices.contains(index) else { return }
-        let near = ImageWarmer.neighbors(of: index, in: requests, count: ImageWarmer.scrollAheadCount)
+        let near = rows.filter(requests.indices.contains).map { requests[$0] }
+        guard !near.isEmpty else { return }
         Task { await ImageWarmer.shared.warmAhead(near, source: "search") }
     }
 
@@ -500,116 +501,6 @@ private struct SearchingReader: View {
     var body: some View {
         Color.clear
             .onChange(of: environmentIsSearching, initial: true) { isSearching = environmentIsSearching }
-    }
-}
-
-/// What decides whether a result is available while offline: a downloaded song of the artist, of
-/// the album, in the playlist, or the song itself. The same checks the Artists, Albums, Playlists
-/// and Songs lists make to dim and disable a row.
-private enum SearchAvailability {
-    case artist(name: String)
-    case album(id: String)
-    case playlist(id: String)
-    case song(id: String)
-}
-
-/// Builds `content` with whether the result is available. Online, everything is, and the only thing
-/// observed is the network flag — which changes rarely; the download and library-cache stores, which
-/// change often, are only observed by a row that is offline (`OfflineAvailability`). `SearchView`
-/// observes none of them: every change (a cached album detail being written while an album opens,
-/// say) would rebuild all of the rows, the zoom transition's source among them.
-private struct AvailabilityGate<Content: View>: View {
-    let availability: SearchAvailability
-    @ViewBuilder let content: (Bool) -> Content
-
-    @ObservedObject private var networkMonitor = NetworkMonitor.shared
-
-    var body: some View {
-        if networkMonitor.isOnline {
-            content(true)
-        } else {
-            OfflineAvailability(availability: availability, content: content)
-        }
-    }
-}
-
-private struct OfflineAvailability<Content: View>: View {
-    let availability: SearchAvailability
-    @ViewBuilder let content: (Bool) -> Content
-
-    @ObservedObject private var downloads = DownloadStore.shared
-    @ObservedObject private var libraryCacheStatus = LibraryCacheStatus.shared
-
-    private var isAvailable: Bool {
-        switch availability {
-        case .artist(let name):
-            return downloads.hasDownloadedSong(byArtist: name)
-        case .album(let id):
-            return downloads.hasDownloadedSong(inAlbum: id)
-        case .playlist(let id):
-            let songIds = libraryCacheStatus.songIds(forPlaylist: id) ?? []
-            return songIds.contains { downloads.isDownloaded($0) }
-        case .song(let id):
-            return downloads.isDownloaded(id)
-        }
-    }
-
-    var body: some View {
-        content(isAvailable)
-    }
-}
-
-/// A row of the results that opens a screen: its content and the trailing chevron a `NavigationLink`
-/// would have drawn — it's a button because the screen is only pushed once `SearchView.open` has it
-/// ready.
-private struct SearchResultLink<Label: View>: View {
-    let availability: SearchAvailability
-    let minHeight: CGFloat
-    let onOpen: () -> Void
-    @ViewBuilder let label: Label
-
-    var body: some View {
-        AvailabilityGate(availability: availability) { isAvailable in
-            Button(action: onOpen) {
-                HStack(spacing: 8) {
-                    label
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .frame(minHeight: minHeight)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!isAvailable)
-        }
-    }
-}
-
-/// A song's row in the search results: tapping it plays it; the ellipsis menu is `SongRow`'s, as in
-/// the songs list.
-private struct SearchSongRow: View {
-    let track: Child
-    let subtitle: String
-    let artworkSize: CGFloat
-    let displayScale: CGFloat
-    let minHeight: CGFloat
-    let onPlay: () -> Void
-
-    var body: some View {
-        AvailabilityGate(availability: .song(id: track.id.raw)) { isAvailable in
-            Button(action: onPlay) {
-                SongRow(
-                    track: track, rowArtworkSize: artworkSize, displayScale: displayScale,
-                    showsGoToActions: true, showsAddToPlaylist: true, subtitle: subtitle
-                )
-                .frame(minHeight: minHeight)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!isAvailable)
-        }
     }
 }
 

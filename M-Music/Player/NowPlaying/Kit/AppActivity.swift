@@ -1,12 +1,12 @@
 import SwiftUI
 import UIKit
 
-/// Whether the app is in the foreground, and how many times it has come back to it.
+/// How many times the app has come back to the foreground.
 ///
-/// Read through `Observation`, so a view that reads either value in its body is updated when it
-/// changes. It is fed by the application's notifications rather than `scenePhase`: that isn't
-/// reliably delivered inside every hosting hierarchy (the tab bar's bottom accessory, notably), and
-/// the player's buttons live in several.
+/// Read through `Observation`, so a view that reads it in its body is updated when it changes. It is
+/// fed by the application's notification rather than `scenePhase`: that isn't reliably delivered
+/// inside every hosting hierarchy (the tab bar's bottom accessory, notably), and the player's buttons
+/// live in several.
 ///
 /// The player's buttons use it to start over each time the app returns: an animation that was in
 /// flight when the app left the screen isn't always finished, or replayed, on the way back, and the
@@ -16,24 +16,19 @@ import UIKit
 final class AppActivity {
     static let shared = AppActivity()
 
-    /// False from the moment the app is about to resign (a lock, Home, a call, Control Center) until
-    /// it's active again.
-    private(set) var isActive: Bool
-    /// Bumped each time the app becomes active again. Used as a view identity, so what hangs on it
-    /// is built afresh on every return.
-    private(set) var resumeCount = 0
+    /// Bumped each time the app is about to come back from the background. Used as a view identity,
+    /// so what hangs on it is built afresh on every return.
+    ///
+    /// On the way in (`willEnterForeground`), before anything can be touched — not once the app is
+    /// active again, which comes about half a second later, with the app already on screen and
+    /// taking taps: rebuilding then destroyed a button's press under the finger.
+    private(set) var foregroundCount = 0
 
     private init() {
-        isActive = UIApplication.shared.applicationState != .background
-        let center = NotificationCenter.default
-        center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.isActive = false }
-        }
-        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.isActive = true
-                self?.resumeCount &+= 1
-            }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.foregroundCount &+= 1 }
         }
     }
 }

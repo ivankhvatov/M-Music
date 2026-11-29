@@ -18,6 +18,27 @@ final class PlayerPresentation {
     /// Set to `false` the instant the expand animation starts, `true` the instant the collapse
     /// animation settles — see `ExpandableNowPlaying`.
     var accessoryVisible = true
+    /// Whether the player is fully expanded and at rest — not collapsed, morphing or being dragged.
+    var isSettledExpanded = false
+    /// Whether something inside the expanded player is on the move: a panel coming or going, the
+    /// artwork growing or shrinking.
+    private(set) var isContentMoving = false
+    @ObservationIgnored private var moveEnd: Task<Void, Never>?
+
+    /// Whether what draws on every frame (the scrubber, the lyrics' follower) should: during the
+    /// player's own animations, those frames came on top of the animation's.
+    var drawsEveryFrame: Bool { isSettledExpanded && !isContentMoving }
+
+    /// Something inside the expanded player starts to move, and will for `duration`.
+    func contentMoves(for duration: TimeInterval) {
+        isContentMoving = true
+        moveEnd?.cancel()
+        moveEnd = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled else { return }
+            self?.isContentMoving = false
+        }
+    }
     /// Bumped when a collapse starts, so the docked mini player's marquees begin from their start
     /// position, in step with the ones inside the collapsing pill that hands off to them.
     var accessoryMarqueeRestartToken = 0
@@ -100,6 +121,8 @@ struct MainView: View {
                 #if DEBUG
                 PerfProbe.startIfRequested()
                 #endif
+                // Which covers song rows show, before any list asks — see `ListArtwork`.
+                Task { await ListArtwork.shared.prepare() }
                 try? await Task.sleep(for: .milliseconds(900))
                 PlayerPresentation.shared.overlayReady = true
                 // Once, at idle — not from each list screen's `.onAppear`, where the cache scans
@@ -114,16 +137,30 @@ struct MainView: View {
                 // — see `ImageWarmer`.
                 didWarmAtLaunch = true
                 await Self.warmImages()
+                // Then, quietly, the lists' thumbnails that aren't saved yet.
+                await ArtworkBackfill.shared.request()
             }
             .onChange(of: scenePhase) { _, phase in
                 // iOS empties the in-memory image cache while the app is in the background, so a
                 // resume starts with every screen's artwork cold again; what's still decoded is
                 // skipped.
                 switch phase {
-                case .active where didWarmAtLaunch: Task { await Self.warmImages() }
-                case .background: Task { await ImageWarmer.shared.cancel() }
+                case .active where didWarmAtLaunch:
+                    Task {
+                        await Self.warmImages()
+                        await ArtworkBackfill.shared.request()
+                    }
+                case .background:
+                    Task {
+                        await ImageWarmer.shared.cancel()
+                        await ArtworkBackfill.shared.stop()
+                    }
                 default: break
                 }
+            }
+            // Back on Wi-Fi: carry on saving thumbnails (on any other network, nothing starts).
+            .onReceive(NotificationCenter.default.publisher(for: NetworkMonitor.pathDidChange)) { _ in
+                if didWarmAtLaunch { Task { await ArtworkBackfill.shared.request() } }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                 Task { await ImageWarmer.shared.memoryWasPurged() }

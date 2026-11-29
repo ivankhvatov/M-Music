@@ -3,30 +3,35 @@ import SwiftUI
 /// The scrubber row: elapsed/remaining time labels around an `ElasticSlider` bound to real
 /// playback position, seeking on release.
 ///
-/// While the song plays, the bar and the labels are drawn on every frame of a `TimelineView`, each
-/// time from where the player says the song is (`PlayerManager.livePosition`). The position is
-/// asked for, never worked out between the player's updates — carried forward on a clock of its
-/// own it drifted ahead of the song, and was pulled back at pauses and after skips.
+/// While the song plays, the bar and the labels are drawn `framesPerSecond` times a second by a
+/// `TimelineView`, each time from where the player says the song is (`PlayerManager.livePosition`).
+/// The position is asked for, never worked out between the player's updates — carried forward on a
+/// clock of its own it drifted ahead of the song, and was pulled back at pauses and after skips.
 struct TimingIndicator: View {
+    /// Even in a song a minute long the bar moves under a fifth of a point from one drawing to the
+    /// next at this rate. Drawn on every frame, it was most of what playing with the player open
+    /// cost.
+    private static let framesPerSecond: Double = 30
+
     private let player = PlayerManager.shared
     /// Its changes — a pause or a seek landing, a new song — draw the bar when no frames do.
     @ObservedObject private var playback = PlaybackProgress.shared
-    let spacing: CGFloat
     /// The finger's position, while the bar is dragged.
     @State private var progress: Double = 0
     @State private var isDragging = false
     /// Whether the song is advancing (see `PlayerManager.isAdvancingPublisher`).
     @State private var advancing = false
-    /// Observed, for the one thing: the player being up. Docked, nothing shows the bar.
+    /// Observed, for the one thing: the player being up and at rest. Docked, nothing shows the
+    /// bar; while something in the player moves, the bar holds still.
     private let presentation = PlayerPresentation.shared
 
     private var range: ClosedRange<Double> { 0 ... max(playback.duration, 1) }
 
     /// Frames are drawn only while there's something to see move.
-    private var drawsFrames: Bool { advancing && !presentation.accessoryVisible && !isDragging }
+    private var drawsFrames: Bool { advancing && presentation.drawsEveryFrame && !isDragging }
 
     var body: some View {
-        TimelineView(.animation(paused: !drawsFrames)) { _ in
+        TimelineView(.animation(minimumInterval: 1 / Self.framesPerSecond, paused: !drawsFrames)) { _ in
             // Asked for once per frame, so the bar and the labels agree.
             let position = isDragging ? progress : player.livePosition
             ElasticSlider(

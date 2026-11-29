@@ -36,7 +36,7 @@ struct ArtworkRequest: Hashable, Codable, Sendable {
         ArtworkRequest(id: artworkId, size: coverSize, maxPixelSize: ImageCache.cardMaxPixelSize)
     }
 
-    /// A list row (`AlbumsListView.AlbumRow`): the server's row-sized thumbnail.
+    /// An album list's row: the server's row-sized thumbnail.
     static func albumRow(_ artworkId: String, scale: CGFloat, points: CGFloat = ImageCache.RowArtwork.album) -> ArtworkRequest {
         ArtworkRequest(
             id: artworkId,
@@ -100,7 +100,8 @@ struct ArtworkRequest: Hashable, Codable, Sendable {
         ArtworkRequest(id: artworkId, size: nil, maxPixelSize: ImageCache.colorSamplingMaxPixelSize)
     }
 
-    /// The id a song's artwork is requested by — the same fallback chain `SongRow` and Now Playing use.
+    /// The id of a song's own artwork, which Now Playing shows. A song's row in a list may show its
+    /// album's cover instead — see `ListArtwork`.
     static func artworkId(of track: Child) -> String {
         track.coverArt ?? track.albumId?.raw ?? track.id.raw
     }

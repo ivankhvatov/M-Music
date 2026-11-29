@@ -25,11 +25,12 @@ struct PlayerButton<Content: View>: View {
             // replayed on the way back, and the button is left standing in the middle of it. Its
             // state is already at rest then (`pressed` false, the symbol the final one), so nothing
             // changes to make SwiftUI draw it again, and it stays like that until the next press.
-            // A new identity starts every layer at its resting value, whatever was left over.
-            .id(activity.resumeCount)
-            .onChange(of: activity.isActive) {
-                // The press state goes at once too, on the way out, and with no animation: a press
-                // the system cancelled by taking the app away never reaches `onEnded`.
+            // A new identity starts every layer at its resting value, whatever was left over — and
+            // drops a symbol swap made in the background, which would otherwise play on the way back.
+            .id(activity.foregroundCount)
+            .onChange(of: activity.foregroundCount) {
+                // The press state goes too, with no animation: a press the system cancelled by
+                // taking the app away never reaches `onEnded`.
                 var instant = Transaction()
                 instant.disablesAnimations = true
                 withTransaction(instant) {
@@ -72,11 +73,7 @@ struct PlayerButton<Content: View>: View {
                     onEnded?()
                 }
             )
-            // Not while the app isn't active either: that transition is played by the render layer,
-            // which isn't running then, so a change made in the meantime (paused from the lock
-            // screen, by the sleep timer) would be held back and play in front of the user on the way
-            // back.
-            .contentTransition(symbolTransitions && activity.isActive ? .symbolEffect(.replace) : .identity)
+            .contentTransition(symbolTransitions ? .symbolEffect(.replace) : .identity)
     }
 }
 
