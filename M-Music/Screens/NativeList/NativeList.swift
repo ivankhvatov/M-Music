@@ -117,6 +117,8 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
     private var openedEarly: String?
     /// The list has come all the way onto the screen, and hasn't started to leave it.
     private var isOnScreen = false
+    /// The room at the top that the screen was last given while another was over it.
+    private var coveredRoom: CGFloat = 0
     private lazy var underlay = UIView()
 
     /// The views marking what's playing, each moved to whichever cell shows it.
@@ -180,20 +182,42 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
+        // The screen's new room, ahead of the list's.
+        if isCovered, view.window != nil { coveredRoom = view.safeAreaInsets.top }
         holdInsetsWhileCovered()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // The list has its new room by now, which it hadn't when the safe area changed.
+        if isHoldingInsets { holdInsetsWhileCovered() }
+    }
+
+    private var isHoldingInsets: Bool { collectionView.contentInsetAdjustmentBehavior == .never }
+
+    private var isCovered: Bool {
+        // The screen the navigation stack holds: this list is somewhere inside it.
+        let screen = sequence(first: self as UIViewController, next: \.parent)
+            .first { $0.parent is UINavigationController }
+        return screen.map { ($0.parent as? UINavigationController)?.topViewController !== $0 } ?? false
     }
 
     /// Keeps the list where it is while another screen opens over it. Part way into that push
     /// UIKit gives this screen the room of its large title again, scrolled away as the title may
     /// be, and the list dropped by that much just as the row's screen began to zoom out of it.
     /// SwiftUI's own lists stay put, so this one holds the insets it had until its screen is on
-    /// top again.
-    private func holdInsetsWhileCovered() {
-        // The screen the navigation stack holds: this list is somewhere inside it.
-        let screen = sequence(first: self as UIViewController, next: \.parent)
-            .first { $0.parent is UINavigationController }
-        let isCovered = screen.map { ($0.parent as? UINavigationController)?.topViewController !== $0 } ?? false
-        guard isCovered != (collectionView.contentInsetAdjustmentBehavior == .never) else { return }
+    /// top again, and no longer has the room it was given while covered.
+    ///
+    /// A screen closed while it's still opening leaves this one on top for a moment with that
+    /// room still. Letting go then moved the list up by the title's height as soon as the room
+    /// changed. `regardless` lets go all the same, for a list that's being dragged.
+    private func holdInsetsWhileCovered(regardless: Bool = false) {
+        let isCovered = isCovered
+        guard isCovered != isHoldingInsets else { return }
+        let room = collectionView.safeAreaInsets.top
+        let hasCoveredRoom = room == coveredRoom && room != collectionView.contentInset.top
+        guard isCovered || !hasCoveredRoom || regardless else { return }
+        if isCovered { coveredRoom = view.safeAreaInsets.top }
         // The scroll view hasn't yet moved its content for the new safe area: this is called first.
         let offset = collectionView.contentOffset
         if isCovered {
@@ -578,6 +602,8 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
 
     /// What's loaded behind the scroll waits for it to stop — see `ScrollActivity`.
     override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        // Whatever room a list that's back has been given, a finger moves it within that.
+        if isHoldingInsets { holdInsetsWhileCovered(regardless: true) }
         ScrollState.shared.set(scrolling: true)
     }
 
