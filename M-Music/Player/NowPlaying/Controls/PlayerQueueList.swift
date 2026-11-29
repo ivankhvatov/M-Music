@@ -86,18 +86,6 @@ struct PlayerQueueList: View, Equatable {
     @State private var lastSeen = LastSeenIndex()
     /// Which rows to warm as the list scrolls.
     @State private var prefetcher = ListPrefetcher()
-    /// How many of the upcoming tracks the list holds: the first so many, and more as the scroll
-    /// gets towards the last of them (see `takeOnRows`). A queue can be the whole library, and the
-    /// list goes through every row it holds each time anything about the player changes — shown
-    /// or not, as it stays mounted.
-    @State private var rowLimit = rowPage
-    private static let rowPage = 600
-    /// Taking on more rows holds the screen up for a moment, which in the middle of a scroll is
-    /// seen as a twitch. So they're taken on while the list is at rest, once it has come within
-    /// this many rows of the last one it holds...
-    private static let rowsAheadAtRest = 400
-    /// ...and during a scroll only when this few are left, so that it doesn't run out of rows.
-    private static let rowsAheadOfEnd = 80
 
     var body: some View {
         VStack(spacing: 0) {
@@ -148,9 +136,6 @@ struct PlayerQueueList: View, Equatable {
             .onAppResume {
                 let position = (player.currentIndex ?? -1) + 1 + lastSeen.index
                 warmThumbnails(at: ListPrefetcher.plan(from: position, count: player.queue.count))
-            }
-            .onScrollPhaseChange { _, phase in
-                if phase == .idle { takeOnRows(within: Self.rowsAheadAtRest) }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -583,34 +568,31 @@ struct PlayerQueueList: View, Equatable {
         static let bottomFade: CGFloat = 56
     }
 
-    /// The tracks after the current one.
-    private var upcoming: [Entry] { rows(after: player.currentIndex) }
-
-    /// The first `rowLimit` tracks after position `index` of the queue. Each gets an id from its
-    /// track id plus how many times that track has already appeared above it (a queue can hold the
-    /// same song twice) — stable as playback advances, which `SongRow` needs: it resolves its
-    /// artwork URL once, in `init`.
+    /// The tracks after the current one. Each gets an id from its track id plus how many times that
+    /// track has already appeared above it (a queue can hold the same song twice) — stable as
+    /// playback advances, which `SongRow` needs.
     ///
-    /// Built once per queue change (`queueVersion`), step through the queue or growth of the list,
-    /// and reused: a per-track occurrence count and a string id each, and `body` reads them several
-    /// times and re-runs on every `PlayerManager` publish (play/pause, buffering, star, ...), none
-    /// of which touch the queue.
-    private func rows(after index: Int?) -> [Entry] {
+    /// Built once per queue change (`queueVersion`) or step through the queue (`currentIndex`) and
+    /// reused: it's O(queue length) — filtering, a per-track occurrence count and a string id each,
+    /// on a queue that can hold thousands — and `body` reads it several times and re-runs on every
+    /// publish it follows, most of which don't touch the queue.
+    private var upcoming: [Entry] {
         let version = player.queueVersion
-        if let memo = Self.rowsMemo, memo.version == version, memo.index == index, memo.limit == rowLimit {
+        let index = player.currentIndex
+        if let memo = Self.upcomingMemo, memo.version == version, memo.currentIndex == index {
             return memo.entries
         }
-        let entries = Self.buildRows(queue: player.queue, after: index, limit: rowLimit)
-        Self.rowsMemo = (version, index, rowLimit, entries)
+        let entries = Self.buildUpcoming(queue: player.queue, currentIndex: index)
+        Self.upcomingMemo = (version, index, entries)
         return entries
     }
 
-    private static var rowsMemo: (version: Int, index: Int?, limit: Int, entries: [Entry])?
+    private static var upcomingMemo: (version: Int, currentIndex: Int?, entries: [Entry])?
 
-    private static func buildRows(queue: [Child], after index: Int?, limit: Int) -> [Entry] {
-        guard let index, queue.indices.contains(index) else { return [] }
+    private static func buildUpcoming(queue: [Child], currentIndex: Int?) -> [Entry] {
+        guard let currentIndex, queue.indices.contains(currentIndex) else { return [] }
         var seen: [String: Int] = [:]
-        return queue[(index + 1)...].prefix(limit).map { track in
+        return queue[(currentIndex + 1)...].map { track in
             let occurrence = seen[track.id.raw, default: 0]
             seen[track.id.raw] = occurrence + 1
             return Entry(id: "\(track.id.raw)#\(occurrence)", track: track)
@@ -621,19 +603,11 @@ struct PlayerQueueList: View, Equatable {
     /// warmed.
     private func rowAppeared(at index: Int) {
         lastSeen.index = index
-        takeOnRows(within: Self.rowsAheadOfEnd)
         // By the row's place in the whole queue, so that skipping on warms ahead as scrolling does.
         let position = (player.currentIndex ?? -1) + 1 + index
         if let positions = prefetcher.rows(appearing: position, of: player.queue.count) {
             warmThumbnails(at: positions)
         }
-    }
-
-    /// Takes on the next rows, if the row last seen is within `ahead` of the last one the list
-    /// holds and there's more of the queue behind that.
-    private func takeOnRows(within ahead: Int) {
-        guard displayedUpcoming.count == rowLimit, lastSeen.index >= rowLimit - ahead else { return }
-        rowLimit += Self.rowPage
     }
 
     /// Warms the thumbnails of the songs at `positions` in the queue — rows have appeared near
@@ -661,10 +635,9 @@ struct PlayerQueueList: View, Equatable {
         return advance
     }
 
-    /// The rows as they were before that move — as a rule the ones already built, which showed
-    /// until it was made.
+    /// The rows as they were before that move.
     private var heldRows: [Entry]? {
-        heldAdvance.map { rows(after: $0.fromIndex) }
+        heldAdvance.map { Self.buildUpcoming(queue: player.queue, currentIndex: $0.fromIndex) }
     }
 
     /// How many rows, from the top, are out of sight: fading out, going forward; or not yet faded
