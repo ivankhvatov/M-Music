@@ -113,6 +113,8 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
     private var isDeleting = false
     /// The row whose screen is open and zoomed out of its artwork.
     private var zoomed: String?
+    /// A row opened while the screen before it was still closing, so before the list was back.
+    private var openedEarly: String?
     /// The list has come all the way onto the screen, and hasn't started to leave it.
     private var isOnScreen = false
     private lazy var underlay = UIView()
@@ -147,11 +149,19 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
         isOnScreen = true
         // In case the screen is on top again without its room having changed.
         holdInsetsWhileCovered()
-        zoomed = nil
-        for case let cell as MediaRowCell in collectionView.visibleCells { cell.removeZoomSource() }
-        // Nothing stays marked on a list that's back. A swipe back while the row's screen is still
-        // opening leaves it to this: the animation that was to clear the mark never runs.
-        for path in collectionView.indexPathsForSelectedItems ?? [] {
+        // What led to the screen that has closed is done with. But a row opened while that screen
+        // was still closing ends the closing at once, which is what brings the list here, with the
+        // new row's screen about to open: that row keeps what its zoom starts from, and its mark.
+        zoomed = openedEarly
+        openedEarly = nil
+        let opening = zoomed.flatMap { dataSource?.indexPath(for: $0) }
+        let openingCell = opening.flatMap { collectionView.cellForItem(at: $0) }
+        for case let cell as MediaRowCell in collectionView.visibleCells where cell !== openingCell {
+            cell.removeZoomSource()
+        }
+        // Nothing else stays marked on a list that's back. A swipe back while the row's screen is
+        // still opening leaves it to this: the animation that was to clear the mark never runs.
+        for path in collectionView.indexPathsForSelectedItems ?? [] where path != opening {
             collectionView.deselectItem(at: path, animated: animated)
         }
     }
@@ -538,6 +548,7 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
         guard let item = item(at: indexPath), let list else { return }
         if let cell = collectionView.cellForItem(at: indexPath) as? MediaRowCell {
             zoomed = dataSource?.itemIdentifier(for: indexPath)
+            if !isOnScreen { openedEarly = zoomed }
             cell.installZoomSource()
         }
         // A row that leads to a screen stays marked until the list is back, as a link's does.

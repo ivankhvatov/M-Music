@@ -193,6 +193,9 @@ final class MediaRowCell: NativeListCell {
         zoomView = view
     }
 
+    /// Whether the row has what its screen's zoom starts from, and comes back to.
+    var hasZoomSource: Bool { zoomView != nil }
+
     /// The list is back: the row's own artwork again.
     func removeZoomSource() {
         zoomView?.removeFromSuperview()
