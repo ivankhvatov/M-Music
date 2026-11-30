@@ -551,6 +551,7 @@ struct PlaylistView: View {
             }
         }
         .font(.caption)
+        .fontWeight(.medium)
         .foregroundColor(.secondary)
     }
 
@@ -560,7 +561,7 @@ struct PlaylistView: View {
             VStack(alignment: .center, spacing: 6) {
                 playlistArtwork()
                 Text(displayedPlaylist.name)
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.system(size: 22, weight: .bold))
                     .multilineTextAlignment(.center)
                     .padding(.top, 15)
                 Text(playlist.owner ?? "Unknown Creator")
@@ -568,6 +569,7 @@ struct PlaylistView: View {
                     .multilineTextAlignment(.center)
                 playlistDetails()
                     .multilineTextAlignment(.center)
+                    .padding(.top, 2)
 
                 actionButtons()
                     .padding(.top, 16)

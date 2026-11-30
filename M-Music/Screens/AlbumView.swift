@@ -607,6 +607,7 @@ struct AlbumView: View {
         let parts = [album.genre.map(GenreLocalizer.shared.localized), album.year.map(String.init), albumCodec].compactMap { $0 }
         return Text(parts.joined(separator: " • "))
             .font(.caption)
+            .fontWeight(.medium)
             .foregroundColor(.secondary)
     }
 
@@ -648,7 +649,7 @@ struct AlbumView: View {
                 Text(
                     album.name + (album.version != nil ? ("\n(" + album.version! + ")") : "")
                 )
-                    .font(.system(size: 24, weight: .semibold))
+                .font(.system(size: 22, weight: .bold))
                     .multilineTextAlignment(.center)
                     .padding(.top, 15)
                 artistName()

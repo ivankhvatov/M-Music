@@ -4262,25 +4262,25 @@
               "few" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Обновлено %lld дня назад"
+                  "value" : "Обновлен %lld дня назад"
                 }
               },
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Обновлено %lld дней назад"
+                  "value" : "Обновлен %lld дней назад"
                 }
               },
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Обновлено %lld день назад"
+                  "value" : "Обновлен %lld день назад"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Обновлено %lld дней назад"
+                  "value" : "Обновлен %lld дней назад"
                 }
               }
             }
@@ -4299,7 +4299,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Обновлено сегодня"
+            "value" : "Обновлен сегодня"
           }
         }
       }
@@ -4315,7 +4315,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Обновлено вчера"
+            "value" : "Обновлен вчера"
           }
         }
       }
