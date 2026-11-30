@@ -103,10 +103,10 @@ struct ArtworkBackgroundTests {
         #expect(replaced == redColor)
 
         // What "Refresh" does.
-        await LibraryCacheDatabase.shared.removeCachedDominantColor(of: owner)
+        await LibraryCacheDatabase.shared.removeCachedBackgroundColors(of: owner)
         let refreshed = await color(blue, cover: "c2")
         #expect(refreshed == blueColor)
-        await LibraryCacheDatabase.shared.removeCachedDominantColor(of: owner)
+        await LibraryCacheDatabase.shared.removeCachedBackgroundColors(of: owner)
     }
 
     @Test func anAlbumAndAPlaylistWithTheSameIdKeepTheirOwnColors() async {
@@ -119,21 +119,58 @@ struct ArtworkBackgroundTests {
         let playlist = await style.backgroundColor(for: red, of: .playlist(id), artworkId: "c1")
         #expect(album == style.backgroundColor(for: blue))
         #expect(playlist == style.backgroundColor(for: red))
-        await LibraryCacheDatabase.shared.removeCachedDominantColor(of: .album(id))
-        await LibraryCacheDatabase.shared.removeCachedDominantColor(of: .playlist(id))
+        await LibraryCacheDatabase.shared.removeCachedBackgroundColors(of: .album(id))
+        await LibraryCacheDatabase.shared.removeCachedBackgroundColors(of: .playlist(id))
     }
 
     @Test func aColorKeptByAnOlderVersionIsWorkedOutAgain() async {
         let album = "test-\(UUID().uuidString)"
         let blue = UIImage(cgImage: artwork([0.2, 0.4, 0.6]))
-        let old = CachedDominantColor(artworkId: "c1", version: DominantColor.version - 1, rgb: .zero)
-        await LibraryCacheDatabase.shared.cacheDominantColor(old, of: .album(album))
+        let old = CachedBackgroundColor(artworkId: "c1", version: DominantColor.version - 1, rgb: .zero)
+        await LibraryCacheDatabase.shared.cacheBackgroundColor(old, of: .album(album), style: .dominant)
 
         let color = await ArtworkBackgroundStyle.dominant.backgroundColor(for: blue, of: .album(album), artworkId: "c1")
         #expect(color == ArtworkBackgroundStyle.dominant.backgroundColor(for: blue))
-        let kept = await LibraryCacheDatabase.shared.cachedDominantColor(of: .album(album))
+        let kept = await LibraryCacheDatabase.shared.cachedBackgroundColor(of: .album(album), style: .dominant)
         #expect(kept?.version == DominantColor.version)
-        await LibraryCacheDatabase.shared.removeCachedDominantColor(of: .album(album))
+        await LibraryCacheDatabase.shared.removeCachedBackgroundColors(of: .album(album))
+    }
+
+    @Test func eachCachedStyleKeepsItsOwnColorAndARefreshDropsThemAll() async {
+        let album = "test-\(UUID().uuidString)"
+        let blue = UIImage(cgImage: artwork([0.2, 0.4, 0.6]))
+        let red = UIImage(cgImage: artwork([0.8, 0, 0]))
+        func color(_ style: ArtworkBackgroundStyle, _ image: UIImage) async -> Color? {
+            await style.backgroundColor(for: image, of: .album(album), artworkId: "c1")
+        }
+
+        let prominent = await color(.prominent, blue)
+        #expect(prominent == ArtworkBackgroundStyle.prominent.backgroundColor(for: blue))
+        // Dominant has its own, worked out from the picture it's given.
+        let dominant = await color(.dominant, red)
+        #expect(dominant == ArtworkBackgroundStyle.dominant.backgroundColor(for: red))
+        // Another picture under the same cover id: the kept color.
+        let kept = await color(.prominent, red)
+        #expect(kept == prominent)
+
+        await LibraryCacheDatabase.shared.removeCachedBackgroundColors(of: .album(album))
+        for style in [ArtworkBackgroundStyle.prominent, .dominant] {
+            let left = await LibraryCacheDatabase.shared.cachedBackgroundColor(of: .album(album), style: style)
+            #expect(left == nil)
+        }
+    }
+
+    @Test func anArtworkOfOnlyBlackAndWhiteStillGivesAProminentBackground() {
+        let white = UIImage(cgImage: artwork([1, 1, 1], patch: [0, 0, 0]))
+        #expect(ArtworkBackgroundStyle.prominent.backgroundColor(for: white) != nil)
+    }
+
+    @Test func aProminentBackgroundIsNoBrighterThanItsLimit() throws {
+        let bright = UIImage(cgImage: artwork([0.2, 0.4, 0.9]))
+        let color = try #require(ArtworkBackgroundStyle.prominent.backgroundColor(for: bright))
+        var brightness: CGFloat = 0
+        UIColor(color).getHue(nil, saturation: nil, brightness: &brightness, alpha: nil)
+        #expect(abs(brightness - ArtworkBackgroundStyle.prominentMaxBrightness) < 0.01)
     }
 
     @Test func theAverageColorIsNotCached() async {
@@ -142,8 +179,10 @@ struct ArtworkBackgroundTests {
 
         let color = await ArtworkBackgroundStyle.average.backgroundColor(for: blue, of: .album(album), artworkId: "c1")
         #expect(color != nil)
-        let kept = await LibraryCacheDatabase.shared.cachedDominantColor(of: .album(album))
-        #expect(kept == nil)
+        for style in ArtworkBackgroundStyle.allCases {
+            let kept = await LibraryCacheDatabase.shared.cachedBackgroundColor(of: .album(album), style: style)
+            #expect(kept == nil)
+        }
     }
 
     @Test func theChosenStyleSurvivesStorageAndDefaultsToAverage() {

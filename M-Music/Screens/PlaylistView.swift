@@ -373,10 +373,10 @@ struct PlaylistView: View {
     }
 
     /// Drops the cached images of the playlist's old artwork and of `songs`, so what is shown next
-    /// comes from the server — and the background color taken from the old artwork, so it's worked
-    /// out again from the new.
+    /// comes from the server — and the background colors taken from the old artwork, so they're
+    /// worked out again from the new.
     private func purgeArtwork(replacedBy fresh: PlaylistSummary, songs: [Child]) async {
-        await LibraryCacheDatabase.shared.removeCachedDominantColor(of: .playlist(playlist.id.raw))
+        await LibraryCacheDatabase.shared.removeCachedBackgroundColors(of: .playlist(playlist.id.raw))
         // Ids from both the old and new copy, in case a cover changed server-side.
         var artworkIds: Set<String> = [
             displayedPlaylist.coverArt ?? playlist.id.raw, fresh.coverArt ?? playlist.id.raw,

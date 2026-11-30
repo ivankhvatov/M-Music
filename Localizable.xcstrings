@@ -928,18 +928,18 @@
         }
       }
     },
-    "Average blends all the artwork's colors. Dominant takes the color that covers most of the artwork, makes it richer and very dark." : {
+    "Average blends all the artwork's colors. Dominant takes the color that covers most of the artwork, makes it richer and very dark. Prominent takes the most common color apart from near-black and near-white, darkened if it's bright." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Durchschnitt mischt alle Farben des Covers. Dominant nimmt die Farbe, die den größten Teil des Covers einnimmt, und macht sie kräftiger und sehr dunkel."
+            "value" : "Durchschnitt mischt alle Farben des Covers. Dominant nimmt die Farbe, die den größten Teil des Covers einnimmt, und macht sie kräftiger und sehr dunkel. Markant nimmt die häufigste Farbe außer Fast-Schwarz und Fast-Weiß und dunkelt sie ab, wenn sie hell ist."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "«Средний» смешивает все цвета обложки. «Преобладающий» берёт цвет, занимающий большую часть обложки, делает его насыщеннее и очень тёмным."
+            "value" : "«Средний» смешивает все цвета обложки. «Преобладающий» берёт цвет, занимающий большую часть обложки, делает его насыщеннее и очень тёмным. «Заметный» берёт самый частый цвет, кроме почти чёрного и почти белого, и затемняет его, если он светлый."
           }
         }
       }
@@ -3141,6 +3141,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Приоритет загрузок"
+          }
+        }
+      }
+    },
+    "Prominent" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markant"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Заметный"
           }
         }
       }

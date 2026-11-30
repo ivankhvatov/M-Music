@@ -107,7 +107,7 @@ struct AppearanceSettingsView: View {
                 } header: {
                     Text("Albums & playlists")
                 } footer: {
-                    Text("Average blends all the artwork's colors. Dominant takes the color that covers most of the artwork, makes it richer and very dark.")
+                    Text("Average blends all the artwork's colors. Dominant takes the color that covers most of the artwork, makes it richer and very dark. Prominent takes the most common color apart from near-black and near-white, darkened if it's bright.")
                 }
                 Section {
                     DisclosureGroup("Home page content", isExpanded: $isHomeContentExpanded) {

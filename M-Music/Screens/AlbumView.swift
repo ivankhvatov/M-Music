@@ -313,7 +313,7 @@ struct AlbumView: View {
         }
         await LibraryCacheDatabase.shared.removeCachedAlbumSongs(albumId: album.id.raw)
         // So the artwork fetched below gives the background anew, changed or not.
-        await LibraryCacheDatabase.shared.removeCachedDominantColor(of: .album(album.id.raw))
+        await LibraryCacheDatabase.shared.removeCachedBackgroundColors(of: .album(album.id.raw))
         await Task.detached(priority: .userInitiated) {
             for url in artworkURLs { ImageCache.shared.remove(url) }
         }.value

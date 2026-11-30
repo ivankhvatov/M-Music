@@ -17,7 +17,7 @@ extension CGImage {
 /// colours another player shows for the same artworks, so change them together with a comparison.
 enum DominantColor {
     /// Raise this whenever the same artwork starts giving a different color: the colors cached
-    /// before (see `CachedDominantColor`) are then worked out again.
+    /// before (see `ArtworkBackgroundStyle.cacheVersion`) are then worked out again.
     static let version = 1
 
     private static let side = 100
