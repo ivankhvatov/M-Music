@@ -155,7 +155,11 @@ struct PlaylistView: View {
             id: \.instanceID,
             row: { row(for: $0, in: songs) },
             style: NativeListStyle(background: UIColor(backgroundColor), bouncesWhenShort: false),
-            above: [hosted("header", playlistHeader())] + loadingState(),
+            // The first song's row leaves 12 pt above its line: with these 8, the line is as far under
+            // the buttons as an album's.
+            above: [hosted(
+                "header", playlistHeader(), insets: EdgeInsets(top: 15, leading: 16, bottom: 8, trailing: 16)
+            )] + loadingState(),
             below: [hosted(
                 "footer", playlistFooter(), insets: EdgeInsets(top: 2, leading: 16, bottom: 16, trailing: 16)
             )],
@@ -463,12 +467,12 @@ struct PlaylistView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The artwork's own bounds, fitted into a 270pt square: the shorter side shrinks to match its
+    /// The artwork's own bounds, fitted into a 260pt square: the shorter side shrinks to match its
     /// aspect ratio, whichever side that is, so the rounded corners and outline hug the image. A
     /// flexible `.frame(maxWidth:maxHeight:)` only did that for a wide image — handed no height to
     /// fit in, a tall one just overflowed it.
     private var artworkFrameSize: CGSize {
-        let side: CGFloat = 270
+        let side: CGFloat = 260
         return artworkAspect >= 1
             ? CGSize(width: side, height: side / artworkAspect)
             : CGSize(width: side * artworkAspect, height: side)
@@ -572,7 +576,7 @@ struct PlaylistView: View {
                     .padding(.top, 2)
 
                 actionButtons()
-                    .padding(.top, 16)
+                    .padding(.top, 11)
             }
             Spacer()
         }
