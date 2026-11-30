@@ -181,7 +181,7 @@ struct AlbumView: View {
                 "header", albumHeader(), insets: EdgeInsets(top: 16, leading: 16, bottom: 26, trailing: 16)
             )] + loadingState(),
             below: [hosted(
-                "footer", albumFooter(), insets: EdgeInsets(top: 16, leading: 16, bottom: 12, trailing: 16)
+                "footer", albumFooter(), insets: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16)
             )] + (hasRelated ? [hosted(
                 "related", relatedAlbumsSection().background(relatedSectionBackground), insets: EdgeInsets()
             )] : []),
