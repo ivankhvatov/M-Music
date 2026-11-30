@@ -26,17 +26,19 @@ struct PlaylistView: View {
     @State private var isLoadingSongs = true
     @State private var loadError: String?
 
+    @AppStorage(ArtworkBackgroundStyle.storageKey) private var backgroundStyle = ArtworkBackgroundStyle.average.stored
+    /// See `AlbumView.backgroundColor`.
     @State private var backgroundColor: Color
-    /// Cached `backgroundColor.darkened()` — see `AlbumView.darkenedBackgroundColor`'s identical
-    /// doc comment for why: recomputed only at the two points `backgroundColor` itself changes,
-    /// rather than on every row of every re-render.
-    @State private var darkenedBackgroundColor: Color
+    /// The artwork the colour comes from, kept to recolour the screen when the setting changes.
+    @State private var artworkImage: UIImage?
 
     /// See `AlbumView.artworkURL`'s doc comment — computed synchronously in `init` for the same
     /// reason: a real URL ready at first render lets an already-cached cover (e.g. from
     /// `PlaylistCardView`, which requests this same URL) appear immediately with no placeholder
     /// flash.
     @State private var artworkURL: URL?
+    /// The cover `artworkURL` asks for.
+    @State private var artworkId: String
     /// Width over height of the artwork that's showing, to size the frame the rounded corners and
     /// outline are drawn on — see `artworkFrameSize`. Square until an image has loaded.
     @State private var artworkAspect: CGFloat = 1
@@ -72,14 +74,15 @@ struct PlaylistView: View {
     /// `init` runs for every `PlaylistView(...)` a list constructs — one per realized row/card,
     /// on every parent re-render — and `darkened()` goes through `UIColor`'s HSB bridge, so the
     /// placeholder is computed once here instead of per init.
-    private static let placeholderDarkenedBackground = Color(.systemBackground).darkened()
+    private static let placeholderBackground = Color(.systemBackground).darkened()
 
     init(playlist: PlaylistSummary, zoomNamespace: Namespace.ID? = nil) {
         self.playlist = playlist
         self.zoomNamespace = zoomNamespace
-        _backgroundColor = State(initialValue: Color(.systemBackground))
-        _darkenedBackgroundColor = State(initialValue: Self.placeholderDarkenedBackground)
-        _artworkURL = State(initialValue: ArtworkRequest.playlistHeader(playlist.coverArt ?? playlist.id.raw).url)
+        _backgroundColor = State(initialValue: Self.placeholderBackground)
+        let artworkId = playlist.coverArt ?? playlist.id.raw
+        _artworkId = State(initialValue: artworkId)
+        _artworkURL = State(initialValue: ArtworkRequest.playlistHeader(artworkId).url)
     }
 
     var body: some View {
@@ -92,6 +95,9 @@ struct PlaylistView: View {
             }
         }
         .darkAppearance()
+        .onChange(of: backgroundStyle) {
+            if let artworkImage { updateBackground(from: artworkImage) }
+        }
         .onAppResume {
             let songs = visibleSongs
             warm(ListPrefetcher.plan(from: lastSeen.index, count: songs.count), in: songs)
@@ -148,7 +154,7 @@ struct PlaylistView: View {
             items: isLoadingSongs || loadError != nil ? [] : songs,
             id: \.instanceID,
             row: { row(for: $0, in: songs) },
-            style: NativeListStyle(background: UIColor(darkenedBackgroundColor), bouncesWhenShort: false),
+            style: NativeListStyle(background: UIColor(backgroundColor), bouncesWhenShort: false),
             above: [hosted("header", playlistHeader())] + loadingState(),
             below: [hosted(
                 "footer", playlistFooter(), insets: EdgeInsets(top: 2, leading: 16, bottom: 16, trailing: 16)
@@ -357,15 +363,16 @@ struct PlaylistView: View {
         changedAfterRemoval = nil
         // A newly signed URL is what makes `CachedAsyncImage` reload; its stable cache key was just
         // purged, so this refetches the header artwork from the server.
-        artworkURL = try? client.coverArtURL(
-            forId: fresh.coverArt ?? playlist.coverArt ?? playlist.id.raw, size: ArtworkRequest.coverSize
-        )
+        artworkId = fresh.coverArt ?? playlist.coverArt ?? playlist.id.raw
+        artworkURL = try? client.coverArtURL(forId: artworkId, size: ArtworkRequest.coverSize)
         await DownloadedArtwork.shared.requestSync()
     }
 
     /// Drops the cached images of the playlist's old artwork and of `songs`, so what is shown next
-    /// comes from the server.
+    /// comes from the server — and the background color taken from the old artwork, so it's worked
+    /// out again from the new.
     private func purgeArtwork(replacedBy fresh: PlaylistSummary, songs: [Child]) async {
+        await LibraryCacheDatabase.shared.removeCachedDominantColor(of: .playlist(playlist.id.raw))
         // Ids from both the old and new copy, in case a cover changed server-side.
         var artworkIds: Set<String> = [
             displayedPlaylist.coverArt ?? playlist.id.raw, fresh.coverArt ?? playlist.id.raw,
@@ -400,7 +407,8 @@ struct PlaylistView: View {
         removedSongCount = 0
         removedDuration = 0
         changedAfterRemoval = nil
-        artworkURL = try? client.coverArtURL(forId: changed.coverArt ?? playlist.id.raw, size: ArtworkRequest.coverSize)
+        artworkId = changed.coverArt ?? playlist.id.raw
+        artworkURL = try? client.coverArtURL(forId: artworkId, size: ArtworkRequest.coverSize)
         await loadSongs()
     }
 
@@ -471,13 +479,8 @@ struct PlaylistView: View {
         // image straight from ImageCache instead of triggering a second fetch.
         CachedAsyncImage(url: artworkURL, fallbackMaxPixelSize: ImageCache.cardMaxPixelSize, onLoad: { uiImage in
             if uiImage.size.width > 0, uiImage.size.height > 0 { artworkAspect = uiImage.size.width / uiImage.size.height }
-            Task.detached(priority: .userInitiated) {
-                guard let color = uiImage.averageColor() else { return }
-                await MainActor.run {
-                    backgroundColor = color
-                    darkenedBackgroundColor = color.darkened()
-                }
-            }
+            artworkImage = uiImage
+            updateBackground(from: uiImage)
         }) { image in
             image
                 .resizable()
@@ -491,6 +494,19 @@ struct PlaylistView: View {
                 .shadow(color: .black.opacity(0.5), radius: 20)
         }
         .frame(width: artworkFrameSize.width, height: artworkFrameSize.height)
+    }
+
+    /// See `AlbumView.updateBackground(from:)`.
+    private func updateBackground(from image: UIImage) {
+        let style = backgroundStyle
+        let artworkId = artworkId
+        Task {
+            let color = await ArtworkBackgroundStyle(stored: style)
+                .backgroundColor(for: image, of: .playlist(playlist.id.raw), artworkId: artworkId)
+            // A newer artwork or setting has an update of its own on the way.
+            guard let color, image === artworkImage, style == backgroundStyle else { return }
+            backgroundColor = color
+        }
     }
 
     /// `playlist.changed`, parsed — Navidrome reports it as an ISO 8601 timestamp, with or
@@ -584,7 +600,7 @@ struct PlaylistView: View {
                         .font(.system(size: 16))
                         .fontWeight(.semibold)
                 }
-                .foregroundStyle(darkenedBackgroundColor)
+                .foregroundStyle(backgroundColor)
                 .padding(.horizontal, 20)
                 .frame(height: 48)
                 .background(Color.white)

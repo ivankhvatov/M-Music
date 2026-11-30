@@ -46,15 +46,15 @@ struct AlbumView: View {
     @AppStorage(OfflineModeSettings.Keys.showUnavailableInAlbums) private var showUnavailableInAlbums = true
 
     @State private var isStarred: Bool
+    @AppStorage(ArtworkBackgroundStyle.storageKey) private var backgroundStyle = ArtworkBackgroundStyle.average.stored
+    /// The screen's background, taken from the artwork the way "Background color" is set to (see
+    /// `ArtworkBackgroundStyle`), and the slightly darker one behind the related albums. Stored
+    /// rather than computed in `body`: both cost real CPU, so `updateBackground(from:)` works them
+    /// out only when the artwork or the setting changes.
     @State private var backgroundColor: Color
-    /// Cached `backgroundColor.darkened()`/`.darkened().darkened(by: 0.8)` — recomputed only at
-    /// the two points `backgroundColor` itself changes (`init` below, and `CachedAsyncImage`'s
-    /// `onLoad`), rather than on every read. `.darkened()` bridges through `UIColor` to do an HSB
-    /// conversion, and this view has ~9 call sites for it (row backgrounds, the header/footer,
-    /// the "Play" button); recomputing all of them from scratch on every row of every re-render
-    /// added up to real CPU cost during scrolling.
-    @State private var darkenedBackgroundColor: Color
-    @State private var darkenedRelatedSectionBackground: Color
+    @State private var relatedSectionBackground: Color
+    /// The artwork the colours come from, kept to recolour the screen when the setting changes.
+    @State private var artworkImage: UIImage?
 
     /// Computed once, in `init` (not inline in `albumArtwork()`, and not deferred to a `.task`)
     /// and cached — `coverArtURL` signs every call with a fresh random token, and this view
@@ -66,6 +66,8 @@ struct AlbumView: View {
     /// `AlbumCardView`, which requests this same URL) appear immediately instead of flashing the
     /// placeholder for a frame while an async task first goes and computes the URL.
     @State private var artworkURL: URL?
+    /// The cover `artworkURL` asks for.
+    @State private var artworkId: String
     /// Width over height of the artwork that's showing, to size the frame the rounded corners and
     /// outline are drawn on — see `artworkFrameSize`. Square until an image has loaded.
     @State private var artworkAspect: CGFloat = 1
@@ -88,18 +90,19 @@ struct AlbumView: View {
     /// `init` runs for every `AlbumView(...)` a parent constructs — including one per card in the
     /// related-album carousels, on every parent re-render — and these two go through `UIColor`'s
     /// HSB bridge, so they're computed once here instead of per init.
-    private static let placeholderDarkenedBackground = Color(.systemBackground).darkened()
-    private static let placeholderDarkenedRelatedSectionBackground = Color(.systemBackground).darkened().darkened(by: 0.8)
+    private static let placeholderBackground = Color(.systemBackground).darkened()
+    private static let placeholderRelatedSectionBackground = Color(.systemBackground).darkened().darkened(by: 0.8)
 
     init(album: AlbumID3, zoomNamespace: Namespace.ID? = nil, openedFromArtistID: String? = nil) {
         self.album = album
         self.zoomNamespace = zoomNamespace
         self.openedFromArtistID = openedFromArtistID
         _isStarred = State(initialValue: album.isStarred)
-        _backgroundColor = State(initialValue: Color(.systemBackground))
-        _darkenedBackgroundColor = State(initialValue: Self.placeholderDarkenedBackground)
-        _darkenedRelatedSectionBackground = State(initialValue: Self.placeholderDarkenedRelatedSectionBackground)
-        _artworkURL = State(initialValue: ArtworkRequest.albumHeader(album.coverArt ?? album.id.raw).url)
+        _backgroundColor = State(initialValue: Self.placeholderBackground)
+        _relatedSectionBackground = State(initialValue: Self.placeholderRelatedSectionBackground)
+        let artworkId = album.coverArt ?? album.id.raw
+        _artworkId = State(initialValue: artworkId)
+        _artworkURL = State(initialValue: ArtworkRequest.albumHeader(artworkId).url)
     }
 
     var body: some View {
@@ -114,6 +117,9 @@ struct AlbumView: View {
         .darkAppearance()
         .tint(.primary)
         .onAppResume { rewarmAfterResume() }
+        .onChange(of: backgroundStyle) {
+            if let artworkImage { updateBackground(from: artworkImage) }
+        }
         // So the player's "Go to album" can tell this is the screen it would open.
         .onAppear { screenToken?.key = .album(album.id.raw) }
         .task {
@@ -168,8 +174,8 @@ struct AlbumView: View {
             id: { $0.id.raw },
             row: { row(for: $0, in: songs) },
             style: NativeListStyle(
-                background: UIColor(darkenedBackgroundColor),
-                backgroundBelow: hasRelated ? UIColor(darkenedRelatedSectionBackground) : nil
+                background: UIColor(backgroundColor),
+                backgroundBelow: hasRelated ? UIColor(relatedSectionBackground) : nil
             ),
             above: [hosted(
                 "header", albumHeader(), insets: EdgeInsets(top: 16, leading: 16, bottom: 26, trailing: 16)
@@ -177,7 +183,7 @@ struct AlbumView: View {
             below: [hosted(
                 "footer", albumFooter(), insets: EdgeInsets(top: 16, leading: 16, bottom: 12, trailing: 16)
             )] + (hasRelated ? [hosted(
-                "related", relatedAlbumsSection().background(darkenedRelatedSectionBackground), insets: EdgeInsets()
+                "related", relatedAlbumsSection().background(relatedSectionBackground), insets: EdgeInsets()
             )] : []),
             onSelect: { track in
                 guard let index = songs.firstIndex(where: { $0.id == track.id }) else { return }
@@ -306,6 +312,8 @@ struct AlbumView: View {
             await downloads.reload()
         }
         await LibraryCacheDatabase.shared.removeCachedAlbumSongs(albumId: album.id.raw)
+        // So the artwork fetched below gives the background anew, changed or not.
+        await LibraryCacheDatabase.shared.removeCachedDominantColor(of: .album(album.id.raw))
         await Task.detached(priority: .userInitiated) {
             for url in artworkURLs { ImageCache.shared.remove(url) }
         }.value
@@ -318,9 +326,8 @@ struct AlbumView: View {
         loadError = nil
         // A newly signed URL is what makes `CachedAsyncImage` reload; its stable cache key was
         // just purged, so this refetches the header artwork from the server.
-        artworkURL = try? client.coverArtURL(
-            forId: fresh.coverArt ?? album.coverArt ?? album.id.raw, size: ArtworkRequest.coverSize
-        )
+        artworkId = fresh.coverArt ?? album.coverArt ?? album.id.raw
+        artworkURL = try? client.coverArtURL(forId: artworkId, size: ArtworkRequest.coverSize)
         // The purge above also dropped the permanent copies; if the album still has downloaded
         // songs, save the refreshed artwork there again.
         await DownloadedArtwork.shared.requestSync()
@@ -566,14 +573,8 @@ struct AlbumView: View {
         // when this view opens.
         CachedAsyncImage(url: artworkURL, fallbackMaxPixelSize: ImageCache.cardMaxPixelSize, onLoad: { uiImage in
             if uiImage.size.width > 0, uiImage.size.height > 0 { artworkAspect = uiImage.size.width / uiImage.size.height }
-            Task.detached(priority: .userInitiated) {
-                guard let color = uiImage.averageColor() else { return }
-                await MainActor.run {
-                    backgroundColor = color
-                    darkenedBackgroundColor = color.darkened()
-                    darkenedRelatedSectionBackground = color.darkened().darkened(by: 0.8)
-                }
-            }
+            artworkImage = uiImage
+            updateBackground(from: uiImage)
         }) { image in
             image
                 .resizable()
@@ -587,6 +588,19 @@ struct AlbumView: View {
                 .shadow(color: .black.opacity(0.5), radius: 20)
         }
         .frame(width: artworkFrameSize.width, height: artworkFrameSize.height)
+    }
+
+    private func updateBackground(from image: UIImage) {
+        let style = backgroundStyle
+        let artworkId = artworkId
+        Task {
+            let color = await ArtworkBackgroundStyle(stored: style)
+                .backgroundColor(for: image, of: .album(album.id.raw), artworkId: artworkId)
+            // A newer artwork or setting has an update of its own on the way.
+            guard let color, image === artworkImage, style == backgroundStyle else { return }
+            backgroundColor = color
+            relatedSectionBackground = color.darkened(by: 0.8)
+        }
     }
 
     func albumDetails() -> Text {
@@ -675,7 +689,7 @@ struct AlbumView: View {
                         .font(.system(size: 16))
                         .fontWeight(.semibold)
                 }
-                .foregroundStyle(darkenedBackgroundColor)
+                .foregroundStyle(backgroundColor)
                 .padding(.horizontal, 20)
                 .frame(height: 48)
                 .background(Color.white)

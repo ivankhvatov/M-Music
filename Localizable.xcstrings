@@ -688,6 +688,22 @@
         }
       }
     },
+    "Albums & playlists" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alben & Playlists"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Альбомы и плейлисты"
+          }
+        }
+      }
+    },
     "Albums from favorite artists" : {
       "localizations" : {
         "de" : {
@@ -892,6 +908,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "По возрастанию"
+          }
+        }
+      }
+    },
+    "Average" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durchschnitt"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Средний"
+          }
+        }
+      }
+    },
+    "Average blends all the artwork's colors. Dominant takes the color that covers most of the artwork, makes it richer and very dark." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durchschnitt mischt alle Farben des Covers. Dominant nimmt die Farbe, die den größten Teil des Covers einnimmt, und macht sie kräftiger und sehr dunkel."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Средний» смешивает все цвета обложки. «Преобладающий» берёт цвет, занимающий большую часть обложки, делает его насыщеннее и очень тёмным."
+          }
+        }
+      }
+    },
+    "Background color" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hintergrundfarbe"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цвет фона"
           }
         }
       }
@@ -1676,6 +1740,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Отображать плейлисты как"
+          }
+        }
+      }
+    },
+    "Dominant" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dominant"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Преобладающий"
           }
         }
       }

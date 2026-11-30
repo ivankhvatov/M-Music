@@ -1,0 +1,155 @@
+import CoreGraphics
+import SwiftUI
+import Testing
+import UIKit
+@testable import M_Music
+
+/// A 100×100 artwork of one color, with its top left quarter in `patch` when given.
+private func artwork(_ color: SIMD3<Float>, patch: SIMD3<Float>? = nil) -> CGImage {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.preferredRange = .standard
+    return UIGraphicsImageRenderer(size: CGSize(width: 100, height: 100), format: format).image { context in
+        func fill(_ color: SIMD3<Float>, _ rect: CGRect) {
+            UIColor(red: CGFloat(color.x), green: CGFloat(color.y), blue: CGFloat(color.z), alpha: 1).setFill()
+            context.fill(rect)
+        }
+        fill(color, CGRect(x: 0, y: 0, width: 100, height: 100))
+        if let patch { fill(patch, CGRect(x: 0, y: 0, width: 50, height: 50)) }
+    }.cgImage!
+}
+
+/// An artwork whose left 60% is a sky shading over a dozen close levels and whose rest is black.
+private func skyArtwork(side: Int = 100) -> CGImage {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.preferredRange = .standard
+    return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+        UIColor.black.setFill()
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        for column in 0..<60 {
+            let shade = CGFloat(column * 13 / 60)
+            UIColor(red: (150 + shade) / 255, green: (180 + shade) / 255, blue: (186 + shade) / 255, alpha: 1).setFill()
+            context.fill(CGRect(x: column * side / 100, y: 0, width: side / 100, height: side))
+        }
+    }.cgImage!
+}
+
+/// Whether the image's dominant background is `expected`, give or take the rounding to 8 bits.
+private func background(of image: CGImage, is expected: SIMD3<Float>) -> Bool {
+    guard let color = image.dominantBackgroundRGB() else { return false }
+    return abs(color - expected).max() < 0.01
+}
+
+private func abs(_ vector: SIMD3<Float>) -> SIMD3<Float> {
+    SIMD3(Swift.abs(vector.x), Swift.abs(vector.y), Swift.abs(vector.z))
+}
+
+struct ArtworkBackgroundTests {
+    @Test func theColorCoveringMostOfTheArtworkWins() {
+        // Mostly white: the red quarter doesn't tint the result, as it would an average.
+        let image = artwork([1, 1, 1], patch: [0.8, 0, 0])
+        #expect(background(of: image, is: [0.1, 0.1, 0.1]))
+    }
+
+    @Test func manyCloseShadesCountAsOneColor() {
+        // No single shade of the sky covers as much as the black does.
+        #expect(background(of: skyArtwork(), is: [0.047, 0.136, 0.153]))
+    }
+
+    @Test func theSameArtworkGivesTheSameColorAtAnySize() throws {
+        let small = try #require(skyArtwork(side: 300).dominantBackgroundRGB())
+        #expect(background(of: skyArtwork(side: 900), is: small))
+    }
+
+    @Test func aColorKeepsItsHueAndGetsRicherAndVeryDark() {
+        // HSL saturation 10% becomes 24%, lightness 50% becomes 10%.
+        #expect(background(of: artwork([0.45, 0.5, 0.55]), is: [0.076, 0.1, 0.124]))
+        // Saturation stops at 100%.
+        #expect(background(of: artwork([0.2, 0.4, 0.6]), is: [0, 0.1, 0.2]))
+    }
+
+    @Test func aColorDarkerThanTheCapKeepsItsLightness() {
+        #expect(background(of: artwork([0.06, 0.02, 0.02]), is: [0.08, 0, 0]))
+    }
+
+    @Test func aPracticallyGrayColorComesOutGray() {
+        #expect(background(of: artwork([0.5, 0.5, 0.51]), is: [0.1, 0.1, 0.1]))
+        #expect(background(of: artwork([0, 0, 0]), is: [0, 0, 0]))
+    }
+
+    @Test(arguments: [false, true])
+    func aDominantColorIsKeptUntilTheCoverChangesOrItIsDropped(forPlaylist: Bool) async {
+        let id = "test-\(UUID().uuidString)"
+        let owner: BackgroundColorOwner = forPlaylist ? .playlist(id) : .album(id)
+        let blue = UIImage(cgImage: artwork([0.2, 0.4, 0.6]))
+        let red = UIImage(cgImage: artwork([0.8, 0, 0]))
+        func color(_ image: UIImage, cover: String) async -> Color? {
+            await ArtworkBackgroundStyle.dominant.backgroundColor(for: image, of: owner, artworkId: cover)
+        }
+        let blueColor = ArtworkBackgroundStyle.dominant.backgroundColor(for: blue)
+        let redColor = ArtworkBackgroundStyle.dominant.backgroundColor(for: red)
+        #expect(blueColor != redColor)
+
+        let first = await color(blue, cover: "c1")
+        #expect(first == blueColor)
+        // Another picture under the same cover id: the kept color, so nothing was worked out.
+        let kept = await color(red, cover: "c1")
+        #expect(kept == blueColor)
+
+        let changed = await color(red, cover: "c2")
+        #expect(changed == redColor)
+        let replaced = await color(blue, cover: "c2")
+        #expect(replaced == redColor)
+
+        // What "Refresh" does.
+        await LibraryCacheDatabase.shared.removeCachedDominantColor(of: owner)
+        let refreshed = await color(blue, cover: "c2")
+        #expect(refreshed == blueColor)
+        await LibraryCacheDatabase.shared.removeCachedDominantColor(of: owner)
+    }
+
+    @Test func anAlbumAndAPlaylistWithTheSameIdKeepTheirOwnColors() async {
+        let id = "test-\(UUID().uuidString)"
+        let blue = UIImage(cgImage: artwork([0.2, 0.4, 0.6]))
+        let red = UIImage(cgImage: artwork([0.8, 0, 0]))
+        let style = ArtworkBackgroundStyle.dominant
+
+        let album = await style.backgroundColor(for: blue, of: .album(id), artworkId: "c1")
+        let playlist = await style.backgroundColor(for: red, of: .playlist(id), artworkId: "c1")
+        #expect(album == style.backgroundColor(for: blue))
+        #expect(playlist == style.backgroundColor(for: red))
+        await LibraryCacheDatabase.shared.removeCachedDominantColor(of: .album(id))
+        await LibraryCacheDatabase.shared.removeCachedDominantColor(of: .playlist(id))
+    }
+
+    @Test func aColorKeptByAnOlderVersionIsWorkedOutAgain() async {
+        let album = "test-\(UUID().uuidString)"
+        let blue = UIImage(cgImage: artwork([0.2, 0.4, 0.6]))
+        let old = CachedDominantColor(artworkId: "c1", version: DominantColor.version - 1, rgb: .zero)
+        await LibraryCacheDatabase.shared.cacheDominantColor(old, of: .album(album))
+
+        let color = await ArtworkBackgroundStyle.dominant.backgroundColor(for: blue, of: .album(album), artworkId: "c1")
+        #expect(color == ArtworkBackgroundStyle.dominant.backgroundColor(for: blue))
+        let kept = await LibraryCacheDatabase.shared.cachedDominantColor(of: .album(album))
+        #expect(kept?.version == DominantColor.version)
+        await LibraryCacheDatabase.shared.removeCachedDominantColor(of: .album(album))
+    }
+
+    @Test func theAverageColorIsNotCached() async {
+        let album = "test-\(UUID().uuidString)"
+        let blue = UIImage(cgImage: artwork([0.2, 0.4, 0.6]))
+
+        let color = await ArtworkBackgroundStyle.average.backgroundColor(for: blue, of: .album(album), artworkId: "c1")
+        #expect(color != nil)
+        let kept = await LibraryCacheDatabase.shared.cachedDominantColor(of: .album(album))
+        #expect(kept == nil)
+    }
+
+    @Test func theChosenStyleSurvivesStorageAndDefaultsToAverage() {
+        for style in ArtworkBackgroundStyle.allCases {
+            #expect(ArtworkBackgroundStyle(stored: style.stored) == style)
+        }
+        #expect(ArtworkBackgroundStyle(stored: "") == .average)
+    }
+}

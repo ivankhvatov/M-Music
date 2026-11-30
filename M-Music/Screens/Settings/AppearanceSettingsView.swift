@@ -23,7 +23,15 @@ struct AppearanceSettingsView: View {
     @AppStorage(HomeContentSettings.Keys.randomGenreCount) private var randomGenreCount = 0
     @AppStorage(GenreTranslationSettings.Keys.isEnabled) private var translateGenres = false
     @AppStorage(SearchBarPosition.storageKey) private var searchBarPositionStorage = SearchBarPosition.top.stored
+    @AppStorage(ArtworkBackgroundStyle.storageKey) private var backgroundStyleStorage = ArtworkBackgroundStyle.average.stored
     @State private var isHomeContentExpanded = false
+
+    private var backgroundStyle: Binding<ArtworkBackgroundStyle> {
+        Binding(
+            get: { ArtworkBackgroundStyle(stored: backgroundStyleStorage) },
+            set: { backgroundStyleStorage = $0.stored }
+        )
+    }
 
     private var searchBarPosition: Binding<SearchBarPosition> {
         Binding(
@@ -88,6 +96,18 @@ struct AppearanceSettingsView: View {
                     Text("Library")
                 } footer: {
                     Text("Separate artist's release types shows an artist's albums, EPs, singles, and other release types as separate rows instead of one grid; artists with only one release type are unaffected. Group release versions collapses multiple versions of the same album (e.g. a Deluxe or Remastered edition) down to just the plain edition, or the one with the shortest version name if there's no plain edition — except when Albums is filtered to Favorite only.")
+                }
+                Section {
+                    Picker("Background color", selection: backgroundStyle) {
+                        ForEach(ArtworkBackgroundStyle.allCases, id: \.self) { style in
+                            Text(style.rawValue).tag(style)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                } header: {
+                    Text("Albums & playlists")
+                } footer: {
+                    Text("Average blends all the artwork's colors. Dominant takes the color that covers most of the artwork, makes it richer and very dark.")
                 }
                 Section {
                     DisclosureGroup("Home page content", isExpanded: $isHomeContentExpanded) {

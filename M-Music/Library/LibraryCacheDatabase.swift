@@ -292,6 +292,8 @@ private enum LibraryCacheCategory {
     static let playlistSongs = "playlistSongs"
     static let allSongs = "allSongs"
     static let albumSongs = "albumSongs"
+    static let albumColors = "albumColors"
+    static let playlistColors = "playlistColors"
 }
 
 /// Thin typed wrappers around `set`/`get` — one pair per browsing screen's list/detail, so call
@@ -404,5 +406,27 @@ extension LibraryCacheDatabase {
 
     nonisolated func cachedAlbumSongs(albumId: String) async -> AlbumWithSongsID3? {
         await get(AlbumWithSongsID3.self, category: LibraryCacheCategory.albumSongs, key: albumId)
+    }
+
+    nonisolated func cacheDominantColor(_ color: CachedDominantColor, of owner: BackgroundColorOwner) async {
+        let entry = Self.colorEntry(of: owner)
+        await set(color, category: entry.category, key: entry.key)
+    }
+
+    nonisolated func removeCachedDominantColor(of owner: BackgroundColorOwner) async {
+        let entry = Self.colorEntry(of: owner)
+        await remove(category: entry.category, key: entry.key)
+    }
+
+    nonisolated func cachedDominantColor(of owner: BackgroundColorOwner) async -> CachedDominantColor? {
+        let entry = Self.colorEntry(of: owner)
+        return await get(CachedDominantColor.self, category: entry.category, key: entry.key)
+    }
+
+    private nonisolated static func colorEntry(of owner: BackgroundColorOwner) -> (category: String, key: String) {
+        switch owner {
+        case .album(let id): return (LibraryCacheCategory.albumColors, id)
+        case .playlist(let id): return (LibraryCacheCategory.playlistColors, id)
+        }
     }
 }
