@@ -22,6 +22,8 @@ struct LibraryView: View {
 
     /// Set by the plus menu's "Create playlist"; see `createPlaylistAlerts`.
     @State private var isCreatingPlaylist = false
+    /// Set by the plus menu's "Add radio station"; see `createRadioStationAlerts`.
+    @State private var isCreatingRadioStation = false
 
     @ObservedObject private var downloads = DownloadStore.shared
     @ObservedObject private var networkMonitor = NetworkMonitor.shared
@@ -55,6 +57,7 @@ struct LibraryView: View {
                         for await _ in LibraryLoader.load(.allPlaylists(), shown: nil, force: true) {}
                     }
                 )
+                .createRadioStationAlerts(isPresented: $isCreatingRadioStation)
                 .task { await refresh() }
             }
             .environment(\.appTab, AppNavigation.libraryTab)
@@ -298,7 +301,10 @@ struct LibraryView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { isCreatingPlaylist = true } label: {
-                        Label("Create playlist", systemImage: "text.badge.plus")
+                        Label("Create playlist", systemImage: "music.note.list")
+                    }
+                    Button { isCreatingRadioStation = true } label: {
+                        Label("Add radio station", systemImage: "dot.radiowaves.left.and.right")
                     }
                 } label: {
                     Image(systemName: "plus")
