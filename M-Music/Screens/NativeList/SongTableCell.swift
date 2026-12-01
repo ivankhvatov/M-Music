@@ -268,7 +268,7 @@ final class SongTableDownloadStatus: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isHidden = true
-        glyph.tintColor = NativeListCell.buttonSecondary
+        glyph.tintColor = NativeListCell.download
         glyph.contentMode = .center
         addSubview(glyph)
         for ring in [track, progress] {
