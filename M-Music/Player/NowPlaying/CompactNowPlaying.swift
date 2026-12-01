@@ -51,7 +51,7 @@ struct CompactChrome: View {
                     label: { playPauseLabel },
                     onEnded: { player.togglePlayPause() }
                 )
-                if !inlinedBottomAccessory, !player.isRadio {
+                if !inlinedBottomAccessory {
                     PlayerButton(
                         label: {
                             PlayerButtonLabel(type: .forward, size: 26, animationTrigger: forwardAnimationTrigger)
@@ -63,6 +63,9 @@ struct CompactChrome: View {
                             }
                         }
                     )
+                    // Nothing to skip to while a radio station plays.
+                    .disabled(player.isRadio)
+                    .opacity(player.isRadio ? 0.3 : 1)
                 }
             }
             .playerButtonStyle(.miniPlayer)
