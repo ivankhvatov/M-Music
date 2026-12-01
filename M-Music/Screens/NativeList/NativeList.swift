@@ -483,6 +483,7 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
             guard let cell = cell as? MediaRowCell else { return }
             cell.menuElements = menu
             cell.show(content)
+            cell.showBadge(content.isPlaying ? badge(.song(side: content.artworkSide)) : nil)
             // Reloaded while its screen is open: the zoom still has somewhere to come back to.
             if id == zoomed { cell.installZoomSource() }
         case .track(let content):

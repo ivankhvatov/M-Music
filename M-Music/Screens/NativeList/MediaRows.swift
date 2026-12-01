@@ -87,7 +87,8 @@ enum MediaRows {
         return songIds.contains { DownloadStore.shared.isDownloaded($0) }
     }
 
-    /// A radio station: its website under the name, and its menu at the end of the row.
+    /// A radio station: just its name, and its menu at the end of the row. `isPlaying` puts the
+    /// playing indicator over its artwork, as a song's row has.
     static func station(
         _ station: InternetRadioStation, isPlaying: Bool, displayScale: CGFloat
     ) -> MediaRowContent {
@@ -95,8 +96,7 @@ enum MediaRows {
         return MediaRowContent(
             key: "station-\(station.id.raw)",
             title: station.name,
-            subtitle: stationSubtitle(station),
-            isTitleHighlighted: isPlaying,
+            isPlaying: isPlaying,
             // `ArtworkRequest.url` is the same URL every time, as a row asked again needs.
             artworkURL: station.coverArt.flatMap { stationArtwork($0, displayScale: displayScale).url },
             artworkSide: side,
@@ -108,13 +108,5 @@ enum MediaRows {
 
     static func stationArtwork(_ coverArt: String, displayScale: CGFloat) -> ArtworkRequest {
         ArtworkRequest(id: coverArt, size: Int(64 * displayScale), maxPixelSize: ImageCache.standardMaxPixelSize)
-    }
-
-    /// The station's website host ("www." dropped), or a generic label when it has none.
-    private static func stationSubtitle(_ station: InternetRadioStation) -> String {
-        guard let host = station.homepageUrl.flatMap({ URL(string: $0)?.host }), !host.isEmpty else {
-            return String(localized: "Live Radio")
-        }
-        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 }
