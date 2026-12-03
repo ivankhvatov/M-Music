@@ -8,6 +8,9 @@ struct PlayerButton<Content: View>: View {
     @Environment(\.playerButtonSymbolTransitions) private var symbolTransitions
     @State private var showCircle = false
     @State private var pressed = false
+    /// Puts the highlight out a moment after a press ends. A press that comes sooner calls it off:
+    /// left to run, it took the highlight from under the finger during quick taps.
+    @State private var highlightFade: Task<Void, Never>?
     private let activity = AppActivity.shared
     private let onEnded: (() -> Void)?
     private let label: Content?
@@ -59,22 +62,31 @@ struct PlayerButton<Content: View>: View {
                 interval: config.updateInterval,
                 onPressed: {
                     guard isEnabled else { return }
-                    withAnimation {
+                    highlightFade?.cancel()
+                    withAnimation(.playerButtonPress) {
                         showCircle = true
                         pressed = true
                     }
                 },
                 onEnded: {
                     guard isEnabled else { return }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                        withAnimation { showCircle = false }
+                    highlightFade?.cancel()
+                    highlightFade = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(150))
+                        guard !Task.isCancelled else { return }
+                        withAnimation(.playerButtonPress) { showCircle = false }
                     }
-                    withAnimation { pressed = false }
+                    withAnimation(.playerButtonPress) { pressed = false }
                     onEnded?()
                 }
             )
-            .contentTransition(symbolTransitions ? .symbolEffect(.replace) : .identity)
+            .contentTransition(symbolTransitions ? .symbolEffect(.replace, options: .speed(1.3)) : .identity)
     }
+}
+
+private extension Animation {
+    /// A button going down and coming back up, and its highlight: quicker than the default spring.
+    static var playerButtonPress: Animation { .spring(duration: 0.4, bounce: 0) }
 }
 
 private extension PlayerButton {

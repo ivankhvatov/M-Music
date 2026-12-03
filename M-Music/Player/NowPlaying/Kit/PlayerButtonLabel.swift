@@ -65,21 +65,22 @@ private extension PlayerButtonType {
 struct AnimatedForwardLabel: View {
     let size: CGFloat
     var trigger: PlayerButtonTrigger
-    var animationDuration: Double = 0.3
-    @State private var animationTrigger: Bool = true
+    var animationDuration: Double = 0.22
+    /// How many morphs have been asked for: a whole number at rest. The glyph is drawn at the
+    /// fraction, and a finished morph looks just like one not yet begun — so a tap in the middle
+    /// of a morph adds the next one onto it, and the triangles carry on forward.
+    @State private var morphs: Double = 0
     @State private var bouncing: Bool = false
 
     var body: some View {
-        ForwardLabelAnimationWrapper(size: size, linear: !bouncing, progress: animationTrigger ? 0 : 1)
+        ForwardLabelAnimationWrapper(size: size, linear: !bouncing, morphs: morphs)
             .onChange(of: trigger) {
                 switch trigger {
                 case let .one(bouncing): self.bouncing = bouncing
                 case let .another(bouncing): self.bouncing = bouncing
                 }
-                withAnimation(.linear(duration: animationDuration * 0.9)) {
-                    animationTrigger.toggle()
-                } completion: {
-                    animationTrigger.toggle()
+                withAnimation(.linear(duration: animationDuration)) {
+                    morphs += 1
                 }
             }
     }
@@ -91,21 +92,16 @@ private struct ForwardLabel: View {
     var progress: Double
     let sideFraction = 0.3
 
+    /// Three triangles in a row: one growing in, one moving along and one shrinking away. Each is
+    /// laid out once, at full size, and from then on only scaled and moved: laid out at their new
+    /// sizes on every frame, they were measured and drawn afresh all through the morph.
     var body: some View {
         ZStack {
-            HStack(spacing: 0) {
-                gliph
-                    .padding(.leading, leftOffset)
-                    .opacity(progress)
-
-                gliph
-                    .frame(width: size / 2)
-
-                gliph
-                    .frame(width: rightWidth)
-                    .padding(.trailing, rightOffset)
-                    .opacity(1 - progress)
-            }
+            triangle(width: leftWidth, at: leftOffset)
+                .opacity(progress)
+            triangle(width: size / 2, at: leftOffset + leftWidth)
+            triangle(width: rightWidth, at: leftOffset + leftWidth + size / 2)
+                .opacity(1 - progress)
         }
         .frame(width: width, height: size)
     }
@@ -125,6 +121,11 @@ private struct ForwardLabel: View {
 
     var rightWidth: CGFloat {
         lerp(0, size / 2, 1 - scaleProgress)
+    }
+
+    /// What the rest of the row leaves the triangle growing in.
+    var leftWidth: CGFloat {
+        width - leftOffset - size / 2 - rightWidth - rightOffset
     }
 
     var scaleProgress: Double {
@@ -148,24 +149,29 @@ private struct ForwardLabel: View {
         linearRightShrinkProgress - rightShrinkProgress
     }
 
-    var gliph: some View {
+    /// A triangle `triangleWidth` wide, with its left edge `x` in from the row's.
+    private func triangle(width triangleWidth: CGFloat, at x: CGFloat) -> some View {
         Image(systemName: "play.fill")
             .resizable()
             .aspectRatio(contentMode: .fit)
+            .frame(width: size / 2)
+            // Never quite nothing, which has no transform to be drawn with.
+            .scaleEffect(max(triangleWidth / (size / 2), 0.001))
+            .offset(x: x + triangleWidth / 2 - width / 2)
     }
 }
 
 private struct ForwardLabelAnimationWrapper: View, Animatable {
     let size: CGFloat
     let linear: Bool
-    var progress: Double
+    var morphs: Double
 
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
+    var animatableData: Double {
+        get { morphs }
+        set { morphs = newValue }
     }
 
     var body: some View {
-        ForwardLabel(size: size, linear: linear, progress: progress.clamped(to: 0 ... 1))
+        ForwardLabel(size: size, linear: linear, progress: morphs - morphs.rounded(.down))
     }
 }
