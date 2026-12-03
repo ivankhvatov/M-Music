@@ -48,6 +48,7 @@ struct PlayerButton<Content: View>: View {
             .scaleEffect(pressed ? 0.9 : 1)
             .frame(width: config.size, height: config.size)
             .foregroundStyle(color)
+            .environment(\.playerButtonForeground, color)
             .background {
                 // A separate, smaller circle rather than filling the whole `config.size` frame
                 // (which is also the tap target) — that let the highlight read as oversized next
@@ -103,6 +104,9 @@ extension View {
 
 extension EnvironmentValues {
     @Entry var playerButtonConfig = PlayerButtonConfig()
+    /// The colour of a button's label as it is now, for one that doesn't take it from the
+    /// foreground style: `SkipArrows`, which isn't drawn by SwiftUI.
+    @Entry var playerButtonForeground = Color.primary
     /// Whether a symbol change (play <-> pause) animates with the replace transition. That
     /// transition is played by the render layer, so for a button that's currently hidden (the
     /// expanded chrome while collapsed, the mini player while expanded) it would be held back until

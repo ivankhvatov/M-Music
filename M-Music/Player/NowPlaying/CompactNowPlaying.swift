@@ -13,7 +13,7 @@ struct CompactChrome: View {
     var marqueesActive = true
     /// Changing this restarts both marquees from their start position. See `NowPlayingMarquee`.
     var marqueeRestartToken = 0
-    @State private var forwardAnimationTrigger: PlayerButtonTrigger = .one(bouncing: false)
+    @State private var forwardArrows = SkipArrowsMotion()
     @State private var viewWidth: CGFloat = .zero
 
     var body: some View {
@@ -54,13 +54,11 @@ struct CompactChrome: View {
                 if !inlinedBottomAccessory {
                     PlayerButton(
                         label: {
-                            PlayerButtonLabel(type: .forward, size: 26, animationTrigger: forwardAnimationTrigger)
+                            PlayerButtonLabel(type: .forward, size: 26, arrows: forwardArrows)
                         },
                         onEnded: {
+                            forwardArrows.play()
                             player.next()
-                            DispatchQueue.main.async {
-                                forwardAnimationTrigger.toggle(bouncing: true)
-                            }
                         }
                     )
                     // Nothing to skip to while a radio station plays.

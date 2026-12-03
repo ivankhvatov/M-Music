@@ -5,19 +5,18 @@ struct PlayerButtons: View {
     @ObservedObject private var player = PlayerManager.shared
     let spacing: CGFloat
     let imageSize: CGFloat = 36
-    @State private var backwardAnimationTrigger: PlayerButtonTrigger = .one(bouncing: false)
-    @State private var forwardAnimationTrigger: PlayerButtonTrigger = .one(bouncing: false)
+    @State private var backwardArrows = SkipArrowsMotion()
+    @State private var forwardArrows = SkipArrowsMotion()
 
     var body: some View {
         HStack(spacing: spacing) {
             PlayerButton(
                 label: {
-                    PlayerButtonLabel(type: .backward, size: imageSize, animationTrigger: backwardAnimationTrigger)
+                    PlayerButtonLabel(type: .backward, size: imageSize, arrows: backwardArrows)
                 },
                 onEnded: {
-                    DispatchQueue.main.async {
-                        backwardAnimationTrigger.toggle(bouncing: true)
-                    }
+                    // First: they're on their way while the skip holds up the main thread.
+                    backwardArrows.play()
                     player.previous()
                 }
             )
@@ -31,12 +30,10 @@ struct PlayerButtons: View {
 
             PlayerButton(
                 label: {
-                    PlayerButtonLabel(type: .forward, size: imageSize, animationTrigger: forwardAnimationTrigger)
+                    PlayerButtonLabel(type: .forward, size: imageSize, arrows: forwardArrows)
                 },
                 onEnded: {
-                    DispatchQueue.main.async {
-                        forwardAnimationTrigger.toggle(bouncing: true)
-                    }
+                    forwardArrows.play()
                     player.next()
                 }
             )
