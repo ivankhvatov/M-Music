@@ -5,7 +5,6 @@ import SwiftUI
 struct PlayerButton<Content: View>: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.playerButtonConfig) var config
-    @Environment(\.playerButtonSymbolTransitions) private var symbolTransitions
     @State private var showCircle = false
     @State private var pressed = false
     /// Puts the highlight out a moment after a press ends. A press that comes sooner calls it off:
@@ -81,7 +80,6 @@ struct PlayerButton<Content: View>: View {
                     onEnded?()
                 }
             )
-            .contentTransition(symbolTransitions ? .symbolEffect(.replace, options: .speed(1.3)) : .identity)
     }
 }
 
@@ -105,13 +103,11 @@ extension View {
 extension EnvironmentValues {
     @Entry var playerButtonConfig = PlayerButtonConfig()
     /// The colour of a button's label as it is now, for one that doesn't take it from the
-    /// foreground style: `SkipArrows`, which isn't drawn by SwiftUI.
+    /// foreground style: `SkipArrows` and `PlayPauseGlyph`, which aren't drawn by SwiftUI.
     @Entry var playerButtonForeground = Color.primary
-    /// Whether a symbol change (play <-> pause) animates with the replace transition. That
-    /// transition is played by the render layer, so for a button that's currently hidden (the
-    /// expanded chrome while collapsed, the mini player while expanded) it would be held back until
-    /// the button next appears, and then play in front of the user — a stale symbol first, then the
-    /// swap. Hidden buttons switch this off so they change instantly and are already right.
+    /// Whether a symbol change (play <-> pause) is animated (`PlayPauseGlyph`). Buttons that are
+    /// currently hidden (the expanded chrome while collapsed, the mini player while expanded)
+    /// switch this off so they change instantly and are already right when they next appear.
     @Entry var playerButtonSymbolTransitions = true
 }
 

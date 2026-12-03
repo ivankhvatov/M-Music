@@ -592,6 +592,15 @@ final class PlayerManager: ObservableObject {
         isPlaying ? pause() : resume()
     }
 
+    /// `togglePlayPause()` for a button that animates. Where the toggle takes at once, `show` is told
+    /// which way it goes before any of the work is done, which may hold up the main thread. Where it
+    /// doesn't — the first play after a launch loads the song first — it isn't, and the button goes
+    /// by `isPlaying`.
+    func togglePlayPause(showing show: (_ playing: Bool) -> Void) {
+        if isPlaying || hasLoadedItem { show(!isPlaying) }
+        togglePlayPause()
+    }
+
     func next() {
         guard currentIndex != nil else { return }
         guard let nextIndex = upcomingIndex(afterFinishing: false) else {

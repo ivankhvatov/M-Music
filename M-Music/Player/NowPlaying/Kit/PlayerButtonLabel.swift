@@ -12,6 +12,8 @@ struct PlayerButtonLabel: View {
     let size: CGFloat
     /// What sets a skip button's arrows moving.
     var arrows: SkipArrowsMotion?
+    /// What swaps the play button's symbol.
+    var playPause: PlayPauseMotion?
 
     var body: some View {
         switch type {
@@ -20,22 +22,9 @@ struct PlayerButtonLabel: View {
         case .backward:
             SkipArrows(size: size, motion: arrows)
                 .scaleEffect(x: -1)
-        default:
-            Image(systemName: type.systemImageName)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: size, height: size)
-        }
-    }
-}
-
-private extension PlayerButtonType {
-    var systemImageName: String {
-        switch self {
-        case .play: "play.fill"
-        case .pause: "pause.fill"
-        case .backward: "backward.fill"
-        case .forward: "forward.fill"
+        case .play, .pause:
+            // The symbol says what a tap does: pause, while the player is playing.
+            PlayPauseGlyph(isPlaying: type == .pause, size: size, motion: playPause)
         }
     }
 }

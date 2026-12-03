@@ -337,6 +337,64 @@ struct RegularArtwork: View {
     /// With the queue or lyrics showing, the artwork shrinks to a small square at the top left —
     /// the same view with different numbers, so the toggle animates as a shrink and move.
     var isCompact = false
+    /// Observed, for the one thing: the player being up and at rest.
+    private let presentation = PlayerPresentation.shared
+    /// The cover last given to Core Animation to show, and what the player stood like — see
+    /// `heldCover`.
+    @State private var handover: Handover?
+
+    /// What can move the cover, or change it, other than play and pause.
+    private struct Standing: Equatable {
+        let isSettled: Bool
+        let isCompact: Bool
+        let artworkURL: URL?
+    }
+
+    private struct Handover {
+        let standing: Standing
+        let cover: UIImage
+    }
+
+    /// What the wait for a handover starts afresh on.
+    private struct Wait: Equatable {
+        let standing: Standing
+        let isPlaying: Bool
+    }
+
+    private var standing: Standing {
+        Standing(isSettled: presentation.isSettledExpanded, isCompact: isCompact, artworkURL: player.artworkURL)
+    }
+
+    /// The cover for Core Animation to show (`PlayingArtwork`): the large one, once the player has
+    /// stood up and still with it for a moment. `nil` otherwise, and SwiftUI draws it — through
+    /// every move of the player's, from the update that starts it.
+    private var heldCover: UIImage? {
+        handover?.standing == standing ? handover?.cover : nil
+    }
+
+    /// Gives the cover to Core Animation once nothing has moved it for a moment: longer than the
+    /// queue's and lyrics' moves, and than a grow or shrink SwiftUI may be in the middle of.
+    private func handOverWhenStill() async {
+        let standing = standing
+        // Handed over already: play and pause are `PlayingArtwork`'s to move.
+        guard handover?.standing != standing, standing.isSettled, !standing.isCompact, let url = standing.artworkURL
+        else { return }
+        func decoded() -> UIImage? {
+            ImageCache.shared.image(for: url, maxPixelSize: ImageCache.nowPlayingMaxPixelSize)
+        }
+        var wasThere = decoded() != nil
+        // A cover still on its way is looked for again, and has been on screen as long when taken.
+        for _ in 0 ..< 20 {
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            let cover = decoded()
+            if wasThere, let cover {
+                handover = Handover(standing: standing, cover: cover)
+                return
+            }
+            wasThere = cover != nil
+        }
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -354,6 +412,12 @@ struct RegularArtwork: View {
         // The grow or shrink below (not with the small artwork, which doesn't).
         .onChange(of: player.isPlaying) {
             if !isCompact { PlayerPresentation.shared.contentMoves(for: Self.playPauseDuration) }
+        }
+        // Taken back for good at any move: one that ends where it began, as a queue opened and shut
+        // again, isn't to find the cover still handed over, half-way home.
+        .onChange(of: standing) { handover = nil }
+        .task(id: Wait(standing: standing, isPlaying: player.isPlaying)) {
+            await handOverWhenStill()
         }
     }
 
@@ -373,6 +437,7 @@ struct RegularArtwork: View {
         let fullSide = RegularNowPlayingLayout.artworkHeight(for: size, compact: isCompact)
         let shrunkSide = fullSide - RegularNowPlayingLayout.Const.pausedInset * 2
         let softShadow = small || isCompact
+        let held = heldCover
         TrackArtworkView(url: player.artworkURL, cornerRadius: isCompact ? 6 : 10)
             .shadow(color: Color(.sRGBLinear, white: 0, opacity: small ? 0.13 : 0.33), radius: softShadow ? 3 : 8, y: softShadow ? 3 : 10)
             .matchedGeometryEffect(id: PlayerMatchedGeometry.artwork, in: animationNamespace)
@@ -380,7 +445,17 @@ struct RegularArtwork: View {
             // Reserves the full, un-shrunk square regardless of `small`, so the smaller box stays
             // centered with even margins instead of the surrounding VStack reflowing around it.
             .frame(width: fullSide, height: fullSide)
-            .animation(.smooth, value: player.isPlaying)
+            // Out of sight under `PlayingArtwork`, it takes its new size at once.
+            .animation(held == nil ? .smooth : nil, value: player.isPlaying)
+            // Only the swap is instant: a queue or lyrics move starting with it still animates.
+            .animation(nil) { $0.opacity(held == nil ? 1 : 0) }
+            .overlay {
+                if let held {
+                    PlayingArtwork(image: held, isPlaying: player.isPlaying)
+                        .allowsHitTesting(false)
+                        .transition(.identity)
+                }
+            }
     }
 }
 

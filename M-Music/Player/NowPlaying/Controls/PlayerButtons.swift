@@ -7,6 +7,7 @@ struct PlayerButtons: View {
     let imageSize: CGFloat = 36
     @State private var backwardArrows = SkipArrowsMotion()
     @State private var forwardArrows = SkipArrowsMotion()
+    @State private var playPause = PlayPauseMotion()
 
     var body: some View {
         HStack(spacing: spacing) {
@@ -25,7 +26,7 @@ struct PlayerButtons: View {
 
             PlayerButton(
                 label: { playPauseLabel },
-                onEnded: { player.togglePlayPause() }
+                onEnded: pressPlayPause
             )
 
             PlayerButton(
@@ -43,12 +44,20 @@ struct PlayerButtons: View {
         .playerButtonStyle(.expandedPlayer)
     }
 
+    private func pressPlayPause() {
+        player.togglePlayPause(showing: { playing in
+            ArtworkMotion.shared.show(playing: playing)
+            // Last: it sends both off to be drawn.
+            playPause.show(playing: playing)
+        })
+    }
+
     @ViewBuilder
     private var playPauseLabel: some View {
         if player.isBuffering {
             ProgressView()
         } else {
-            PlayerButtonLabel(type: player.isPlaying ? .pause : .play, size: imageSize)
+            PlayerButtonLabel(type: player.isPlaying ? .pause : .play, size: imageSize, playPause: playPause)
         }
     }
 }

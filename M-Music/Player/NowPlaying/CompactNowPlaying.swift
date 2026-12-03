@@ -14,6 +14,7 @@ struct CompactChrome: View {
     /// Changing this restarts both marquees from their start position. See `NowPlayingMarquee`.
     var marqueeRestartToken = 0
     @State private var forwardArrows = SkipArrowsMotion()
+    @State private var playPause = PlayPauseMotion()
     @State private var viewWidth: CGFloat = .zero
 
     var body: some View {
@@ -49,7 +50,7 @@ struct CompactChrome: View {
             HStack(spacing: 0) {
                 PlayerButton(
                     label: { playPauseLabel },
-                    onEnded: { player.togglePlayPause() }
+                    onEnded: { player.togglePlayPause(showing: playPause.show(playing:)) }
                 )
                 if !inlinedBottomAccessory {
                     PlayerButton(
@@ -114,7 +115,7 @@ struct CompactChrome: View {
         if player.isBuffering {
             ProgressView()
         } else {
-            PlayerButtonLabel(type: player.isPlaying ? .pause : .play, size: 16)
+            PlayerButtonLabel(type: player.isPlaying ? .pause : .play, size: 16, playPause: playPause)
         }
     }
 }

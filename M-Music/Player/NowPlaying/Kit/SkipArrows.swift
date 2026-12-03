@@ -142,18 +142,9 @@ final class SkipArrowsView: UIView {
         setNeedsLayout()
     }
 
-    /// What's been drawn, by shape, size and screen: the buttons are built afresh each time the app
-    /// comes back.
-    private static var drawings: [String: UIImage] = [:]
-
     private func draw(_ name: String, _ content: some View, in shapes: [UIImageView], of views: [UIView]) {
-        let key = "\(name) \(size) \(displayScale)"
-        if Self.drawings[key] == nil {
-            let renderer = ImageRenderer(content: content)
-            renderer.scale = displayScale
-            Self.drawings[key] = renderer.uiImage
-        }
-        guard let image = Self.drawings[key] else { return }
+        guard let image = SymbolDrawings.image(of: content, named: "skip \(name) \(size)", scale: displayScale)
+        else { return }
         for (view, shape) in zip(views, shapes) {
             view.bounds.size = image.size
             shape.image = image
