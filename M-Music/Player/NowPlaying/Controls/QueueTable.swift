@@ -216,8 +216,8 @@ final class QueueTableController: UIViewController, UITableViewDelegate {
             refreshVisibleRows(fading: hiddenChanged)
             return
         }
-        let ids = table.entries.map(\.id)
-        let idsChanged = ids.count != entries.count || zip(ids, entries).contains { $0 != $1.id }
+        let idsChanged = table.entries.count != entries.count
+            || zip(table.entries, entries).contains { $0.id != $1.id }
         let old = entries
         entries = table.entries
         guard idsChanged else {
@@ -228,7 +228,7 @@ final class QueueTableController: UIViewController, UITableViewDelegate {
         let held = shift.flatMap(heldPlace(after:))
         let snapshot = takeSnapshot()
         if animated, !old.isEmpty, held?.isOutOfSight != true, view.window != nil, tableView.bounds.height > 0 {
-            move(from: old, to: snapshot, scrollingTo: held?.offset)
+            move(from: old, to: snapshot, scrollingTo: held?.offset, shiftedBy: shift)
         } else {
             dataSource?.applySnapshotUsingReloadData(snapshot)
             if let held { tableView.contentOffset.y = held.offset }
@@ -241,19 +241,23 @@ final class QueueTableController: UIViewController, UITableViewDelegate {
     /// change as big as a shuffle of the queue.
     private func move(
         from old: [QueueEntry], to snapshot: NSDiffableDataSourceSnapshot<Int, String>,
-        scrollingTo offset: CGFloat?
+        scrollingTo offset: CGFloat?, shiftedBy shift: CGFloat?
     ) {
         removeLeavingRows()
         let start = tableView.contentOffset.y
-        // Where on screen every row was, and a picture of each that could be seen.
+        // Where on screen every row was, and a picture of each that may have to be seen off.
         var wasAt: [String: CGFloat] = [:]
         var top = (tableView.tableHeaderView?.frame.height ?? 0) - start
         for entry in old {
             wasAt[entry.id] = top
             top += height(of: entry)
         }
+        // Taking a picture of a row isn't cheap: none is taken of one that can't be seen, nor, where
+        // the queue has simply moved and so where every row will be is known, of one that stays.
         let pictures = visibleRows.compactMap { index, cell -> (id: String, picture: UIView)? in
-            guard old.indices.contains(index), let picture = cell.snapshotView(afterScreenUpdates: false)
+            if let shift, stays(rowAt: index, shiftedBy: shift, scrolledTo: offset ?? start) { return nil }
+            guard old.indices.contains(index), cell.row.alpha > 0,
+                  let picture = cell.snapshotView(afterScreenUpdates: false)
             else { return nil }
             return (old[index].id, picture)
         }
@@ -304,6 +308,15 @@ final class QueueTableController: UIViewController, UITableViewDelegate {
         }
     }
 
+    /// Whether the row now at `index` will still be on screen once the rows have moved by `shift`
+    /// (see `shift(from:to:)`) and the list is scrolled to `offset`.
+    private func stays(rowAt index: Int, shiftedBy shift: CGFloat, scrolledTo offset: CGFloat) -> Bool {
+        let now = tableView.rectForRow(at: IndexPath(row: index, section: 0))
+        // Not if it's one of those taken off the top of the list.
+        guard now.minY - (tableView.tableHeaderView?.frame.height ?? 0) + shift > -0.5 else { return false }
+        return now.maxY + shift > offset && now.minY + shift < offset + tableView.bounds.height
+    }
+
     /// Drops the pictures of rows still on their way off the screen from the move before.
     private func removeLeavingRows() {
         leaving.forEach { $0.removeFromSuperview() }
@@ -340,14 +353,21 @@ final class QueueTableController: UIViewController, UITableViewDelegate {
 
     /// The table's rows as `entries` now has them.
     private func takeSnapshot() -> NSDiffableDataSourceSnapshot<Int, String> {
-        positions = Dictionary(entries.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // In one plain loop: over a queue of thousands, in a debug build, more time went into `map`
+        // over the enumerated entries than into anything made of what it returned.
+        positions = Dictionary(minimumCapacity: entries.count)
+        var ids: [String] = []
+        ids.reserveCapacity(entries.count)
+        for index in entries.indices {
+            let id = entries[index].id
+            // An id given twice would be a crash: the first row keeps it.
+            guard positions[id] == nil else { continue }
+            positions[id] = index
+            ids.append(id)
+        }
         var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
         snapshot.appendSections([0])
-        // An id given twice would be a crash: the first row keeps it.
-        let ids = entries.map(\.id)
-        snapshot.appendItems(ids.count == positions.count ? ids : ids.enumerated().compactMap {
-            positions[$1] == $0 ? $1 : nil
-        })
+        snapshot.appendItems(ids)
         return snapshot
     }
 

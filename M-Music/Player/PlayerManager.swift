@@ -230,6 +230,13 @@ final class PlayerManager: ObservableObject {
     /// anymore; cleared once it lands (or is superseded).
     private var pendingCacheSongId: String?
 
+    /// A skip that follows another sooner than this is part of skipping on through the songs — and
+    /// as long without one ends that. See `loadSkippedToItem()`.
+    static let skipSettleTime: Duration = .milliseconds(350)
+    private var lastSkip: ContinuousClock.Instant?
+    /// Loads the song a run of skips has come to, once it pauses.
+    private var skipLoadTask: Task<Void, Never>?
+
     /// Whether "Keep cached for" is set to "Never" — routes the upcoming/current-track gapless
     /// cache through `EphemeralGaplessCacheService` (a temp file, deleted once its track has left
     /// the queue) instead of `GaplessCacheService`'s persistent, retention-bounded
@@ -295,14 +302,15 @@ final class PlayerManager: ObservableObject {
     /// Moves the current track to `newIndex` in the queue, noting it in `queueAdvance`.
     private func moveCurrent(to newIndex: Int) {
         if let old = currentIndex, newIndex != old {
-            // Skipping on again before the rows of the last skip have faded carries on that
-            // advance, rather than starting another that cuts the first short: one fade for all
-            // the rows skipped, and one move up once the skipping pauses, however fast it goes.
+            // Skipping on again before the rows of the last skip have faded, or back again before
+            // they've moved down for the last, carries on that advance rather than starting another
+            // that cuts the first short: one fade for all the rows passed, and one move once the
+            // skipping pauses, however fast it goes.
             var from = old
             queueAdvanceCount += 1
             var chain = queueAdvanceCount
-            if let active = queueAdvance, !queueAdvanceReleased, newIndex > old,
-               active.toIndex == old, active.fromIndex < active.toIndex {
+            if let active = queueAdvance, !queueAdvanceReleased, active.toIndex == old,
+               (active.fromIndex < active.toIndex) == (newIndex > old) {
                 from = active.fromIndex
                 chain = active.chainID
             }
@@ -589,7 +597,7 @@ final class PlayerManager: ObservableObject {
         }
         moveCurrent(to: nextIndex)
         clearGaplessPreload()
-        loadCurrentItem(autoplay: true)
+        loadSkippedToItem()
     }
 
     /// Where the queue goes on from the current track: the next one, and — with the queue set to
@@ -615,7 +623,7 @@ final class PlayerManager: ObservableObject {
         if queue.indices.contains(previousIndex) {
             moveCurrent(to: previousIndex)
             clearGaplessPreload()
-            loadCurrentItem(autoplay: true)
+            loadSkippedToItem()
         } else {
             seek(to: 0)
         }
@@ -879,6 +887,7 @@ final class PlayerManager: ObservableObject {
         currentIndex = nil
         isPlaylistQueue = false
         clearGaplessPreload()
+        skipLoadTask?.cancel()
         currentRadioStation = station
         duration = 0
         currentTime = 0
@@ -977,6 +986,7 @@ final class PlayerManager: ObservableObject {
     /// Reached the end of the queue: rewind to the first track and stop, like Apple Music.
     private func finishQueue() {
         clearGaplessPreload()
+        skipLoadTask?.cancel()
         if queue.isEmpty {
             currentIndex = nil
             engine.stop()
@@ -996,6 +1006,7 @@ final class PlayerManager: ObservableObject {
     /// network URL at all: everything it plays has to already be a real local file.
     private func loadCurrentItem(autoplay: Bool, startTime: TimeInterval = 0) {
         nextItemRefreshTask?.cancel()
+        skipLoadTask?.cancel()
         configureAudioSessionIfNeeded()
         guard let track = currentTrack else {
             isPlaying = false
@@ -1041,6 +1052,53 @@ final class PlayerManager: ObservableObject {
             return
         }
         startPlayback(for: track, url: url, source: .stream, autoplay: autoplay, startTime: startTime)
+    }
+
+    /// Loads the song a skip has landed on — at once, for a skip by itself. Skipping on right away
+    /// only shows each song, and the audio of the one it comes to is loaded when the presses pause:
+    /// putting a song into the audio player and taking it out again at every press held up the main
+    /// thread, and the screen stuttered. Off screen (the lock screen, headphones) it loads at once,
+    /// as there is nothing to stutter, and an app that's gone quiet back there may not be kept running.
+    private func loadSkippedToItem() {
+        let now = ContinuousClock.now
+        let isSkippingOn = lastSkip.map { now - $0 < Self.skipSettleTime } ?? false
+        lastSkip = now
+        guard isSkippingOn, UIApplication.shared.applicationState != .background, let track = currentTrack else {
+            loadCurrentItem(autoplay: true)
+            return
+        }
+        nextItemRefreshTask?.cancel()
+        skipLoadTask?.cancel()
+        // A download an earlier song of the run was waiting on isn't to start it any more.
+        if let waitedFor = pendingCacheSongId {
+            pendingCacheSongId = nil
+            isBuffering = false
+            cancelCaching(songId: waitedFor)
+        }
+        engine.unload()
+        // As good as loaded: pause, play and seek are taken meanwhile, and heeded by the load.
+        hasLoadedItem = true
+        duration = TimeInterval(track.duration ?? 0)
+        currentTime = 0
+        audioFormatInfo = nil
+        isLoadingAudioFormat = true
+        updateArtworkURL()
+        updateNowPlayingInfo()
+        persistState()
+        skipLoadTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.skipSettleTime)
+            guard !Task.isCancelled, let self, currentTrack?.id == track.id else { return }
+            // Playing, unless it's been paused meanwhile; from the start, unless it's been sought.
+            loadCurrentItem(autoplay: isPlaying, startTime: currentTime)
+        }
+    }
+
+    private func cancelCaching(songId: String) {
+        if usesEphemeralGaplessCache {
+            Task { await EphemeralGaplessCacheService.shared.cancelInFlight(songId: songId) }
+        } else {
+            Task { await GaplessCacheService.shared.cancel(songId: songId) }
+        }
     }
 
     /// The actual "give this URL to `PlayerEngine` and start/prepare playback" step, shared by
@@ -1103,11 +1161,7 @@ final class PlayerManager: ObservableObject {
             return
         }
         if let stale = pendingCacheSongId, stale != songId {
-            if usesEphemeralGaplessCache {
-                Task { await EphemeralGaplessCacheService.shared.cancelInFlight(songId: stale) }
-            } else {
-                Task { await GaplessCacheService.shared.cancel(songId: stale) }
-            }
+            cancelCaching(songId: stale)
         }
         pendingCacheSongId = songId
         isBuffering = true

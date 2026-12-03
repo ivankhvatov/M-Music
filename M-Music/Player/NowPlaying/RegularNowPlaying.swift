@@ -71,6 +71,8 @@ struct RegularChrome: View {
         }
         // Parks the queue list, and unmounts the lyrics, once they've finished leaving.
         .onChange(of: panel) { scheduleRelease() }
+        // Parked, the list isn't kept up with the player; unparked, it catches up.
+        .onChange(of: parksQueueList, initial: true) { PlayerQueueState.shared.isListShown = !parksQueueList }
         // From the tap: what's shown changes then, though a panel that has to be built first
         // starts to move a moment later.
         .onChange(of: pendingPanel ?? panel) {

@@ -23,9 +23,14 @@ struct PlayerQueueList: View, Equatable {
     ///
     /// Skipping on again while the rows are still fading carries on the same fade (a run of
     /// advances shares a `chainID`), and the rest move up once, when the skipping has paused.
+    /// Going back again and again, the rows likewise move down once more when that has paused (see
+    /// `showMoveBack`).
     @State private var fadingChainID: Int?
     @State private var releasedAdvanceID: Int?
     @State private var arrivedAdvanceID: Int?
+    /// When the current track last moved back, and the wait to move the rows down for it.
+    @State private var lastMoveBack: ContinuousClock.Instant?
+    @State private var pendingMoveBack: Task<Void, Never>?
     /// Where in the list the user last was, to warm the thumbnails around on resume.
     @State private var lastSeen = LastSeenIndex()
     /// Which rows to warm as the list scrolls.
@@ -54,6 +59,8 @@ struct PlayerQueueList: View, Equatable {
         .onChange(of: player.queueVersion) { _, _ in prefetcher.reset() }
         .onChange(of: player.queueAdvance) { _, advance in
             guard let advance else { return }
+            // A wait to move the rows down for an earlier press has been overtaken.
+            pendingMoveBack?.cancel()
             if advance.toIndex > advance.fromIndex {
                 // The rows that moved out fade, and then the rest move up.
                 fadingChainID = advance.chainID
@@ -63,14 +70,35 @@ struct PlayerQueueList: View, Equatable {
                     player.releaseQueueAdvance(id: advance.id)
                 }
             } else {
-                // The rows move down, and then the row that's back fades in.
-                withAnimation(.smooth(duration: 0.35)) { releasedAdvanceID = advance.id }
-                player.releaseQueueAdvance(id: advance.id)
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(350))
-                    arrivedAdvanceID = advance.id
-                }
+                showMoveBack(advance)
             }
+        }
+    }
+
+    /// Back: the rows move down, and then the row that's back fades in. Pressed back again straight
+    /// away, the rows hold still until the presses pause, and move down once for all that came
+    /// back: moved at every press, they made going back through the songs stutter.
+    private func showMoveBack(_ advance: PlayerManager.QueueAdvance) {
+        let now = ContinuousClock.now
+        let isPressedAgain = lastMoveBack.map { now - $0 < PlayerManager.skipSettleTime } ?? false
+        lastMoveBack = now
+        guard isPressedAgain else {
+            moveDown(for: advance)
+            return
+        }
+        pendingMoveBack = Task { @MainActor in
+            try? await Task.sleep(for: PlayerManager.skipSettleTime)
+            guard !Task.isCancelled else { return }
+            moveDown(for: advance)
+        }
+    }
+
+    private func moveDown(for advance: PlayerManager.QueueAdvance) {
+        withAnimation(.smooth(duration: 0.35)) { releasedAdvanceID = advance.id }
+        player.releaseQueueAdvance(id: advance.id)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            arrivedAdvanceID = advance.id
         }
     }
 
@@ -221,34 +249,51 @@ struct PlayerQueueList: View, Equatable {
         static let bottomFade: CGFloat = 56
     }
 
-    /// The tracks after the current one. Each gets an id from its track id plus how many times that
-    /// track has already appeared above it (a queue can hold the same song twice) — stable as
-    /// playback advances, so the table sees the same rows moving up.
-    ///
-    /// Built once per queue change (`queueVersion`) or step through the queue (`currentIndex`) and
-    /// reused: it's O(queue length) — filtering, a per-track occurrence count and a string id each,
-    /// on a queue that can hold thousands — and `body` reads it several times and re-runs on every
-    /// publish it follows, most of which don't touch the queue.
+    /// The tracks after the current one.
     private var upcoming: [QueueEntry] {
-        let version = player.queueVersion
-        let index = player.currentIndex
-        if let memo = Self.upcomingMemo, memo.version == version, memo.currentIndex == index {
-            return memo.entries
-        }
-        let entries = Self.buildUpcoming(queue: player.queue, currentIndex: index)
-        Self.upcomingMemo = (version, index, entries)
-        return entries
+        upcoming(after: player.currentIndex)
     }
 
-    private static var upcomingMemo: (version: Int, currentIndex: Int?, entries: [QueueEntry])?
+    private func upcoming(after index: Int?) -> [QueueEntry] {
+        guard let index, player.queue.indices.contains(index) else { return [] }
+        return Self.upcomingMemo.rows(after: index, of: player.queue, version: player.queueVersion)
+    }
 
-    private static func buildUpcoming(queue: [Child], currentIndex: Int?) -> [QueueEntry] {
-        guard let currentIndex, queue.indices.contains(currentIndex) else { return [] }
-        var seen: [String: Int] = [:]
-        return queue[(currentIndex + 1)...].map { track in
-            let occurrence = seen[track.id.raw, default: 0]
-            seen[track.id.raw] = occurrence + 1
-            return QueueEntry(id: "\(track.id.raw)#\(occurrence)", track: track)
+    private static var upcomingMemo = UpcomingRows()
+
+    /// The rows that follow a place in the queue, built as rarely as they can be: a queue can hold
+    /// thousands of songs, `body` asks for them on every publish it follows, and a skip made all of
+    /// it afresh.
+    private struct UpcomingRows {
+        private var version: Int?
+        /// An id for each place in the queue, made once per queue: its track's id, plus how many
+        /// times that track is above it (a queue can hold the same song twice) — so a row keeps its
+        /// id as playback advances, and the table sees the same rows moving up.
+        private var ids: [String] = []
+        /// The last two lists asked for, the latest first. As the current track moves on those are
+        /// the rows from before the move and the ones after it. Handed out again, the very same
+        /// array, it's told from a new one at a glance; built again, it was compared song by song.
+        private var built: [(index: Int, rows: [QueueEntry])] = []
+
+        mutating func rows(after index: Int, of queue: [Child], version: Int) -> [QueueEntry] {
+            if version != self.version {
+                self.version = version
+                ids = Self.ids(for: queue)
+                built = []
+            }
+            if let found = built.first(where: { $0.index == index }) { return found.rows }
+            let rows = ((index + 1) ..< queue.count).map { QueueEntry(id: ids[$0], track: queue[$0]) }
+            built = [(index, rows)] + built.prefix(1)
+            return rows
+        }
+
+        private static func ids(for queue: [Child]) -> [String] {
+            var seen: [String: Int] = [:]
+            return queue.map { track in
+                let occurrence = seen[track.id.raw, default: 0]
+                seen[track.id.raw] = occurrence + 1
+                return "\(track.id.raw)#\(occurrence)"
+            }
         }
     }
 
@@ -288,7 +333,7 @@ struct PlayerQueueList: View, Equatable {
 
     /// The rows as they were before that move.
     private var heldRows: [QueueEntry]? {
-        heldAdvance.map { Self.buildUpcoming(queue: player.queue, currentIndex: $0.fromIndex) }
+        heldAdvance.map { upcoming(after: $0.fromIndex) }
     }
 
     /// How many rows, from the top, are out of sight: fading out, going forward; or not yet faded
@@ -305,7 +350,9 @@ struct PlayerQueueList: View, Equatable {
 /// Announces the changes the up-next list draws: to the queue, and to how it's played. The list
 /// stays mounted while hidden and goes through every row it holds each time it's redrawn, so it
 /// doesn't follow the player's other changes — play and pause, buffering, the star — which came in
-/// the middle of the player's animations.
+/// the middle of the player's animations. And while it's out of sight it isn't told of any: it
+/// catches up as it's about to be shown. Redrawn at every skip, behind the artwork, it was much of
+/// what made skipping stutter with a long queue.
 @MainActor
 final class PlayerQueueState: ObservableObject {
     static let shared = PlayerQueueState()
@@ -313,6 +360,10 @@ final class PlayerQueueState: ObservableObject {
     private var subscriptions: Set<AnyCancellable> = []
     /// Whether the queue has changed since `refreshIfChanged()` last redrew the list.
     private var hasChanged = false
+    /// Whether the list is where it could be seen, rather than parked (see `RegularChrome`).
+    var isListShown = false {
+        didSet { if isListShown, !oldValue { refreshIfChanged() } }
+    }
 
     private init() {
         let player = PlayerManager.shared
@@ -327,21 +378,26 @@ final class PlayerQueueState: ObservableObject {
             player.$queueAdvance.dropFirst().map { _ in () }.eraseToAnyPublisher()
         )
         .sink { [weak self] in
-            self?.hasChanged = true
-            self?.objectWillChange.send()
+            guard let self else { return }
+            hasChanged = true
+            if isListShown { objectWillChange.send() }
         }
         .store(in: &subscriptions)
         // A change made just before the app left the screen can have its update dropped — see
         // `PlayerManager`'s republishing on activation.
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
-            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .sink { [weak self] _ in
+                guard let self, isListShown else { return }
+                objectWillChange.send()
+            }
             .store(in: &subscriptions)
     }
 
-    /// For the expand, like `PlayerManager.republishForExpandIfNeeded()`: redraws the list if the
-    /// queue has changed since the last time, in case it missed that while collapsed.
+    /// Redraws a list that can be seen, if the queue has changed since the last time: as it comes
+    /// out of hiding, and for the expand, like `PlayerManager.republishForExpandIfNeeded()`, in case
+    /// it missed that while collapsed.
     func refreshIfChanged() {
-        guard hasChanged else { return }
+        guard hasChanged, isListShown else { return }
         hasChanged = false
         objectWillChange.send()
     }
