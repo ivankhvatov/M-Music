@@ -24,6 +24,15 @@ struct TimingIndicator: View {
     /// Observed, for the one thing: the player being up and at rest. Docked, nothing shows the
     /// bar; while something in the player moves, the bar holds still.
     private let presentation = PlayerPresentation.shared
+    @AppStorage(SkipHapticsSettings.Keys.isEnabled) private var skipHaptics = true
+
+    /// The haptic felt on skipping a song is the bar's own, for reaching an end of its range, as
+    /// the position jumps back to the start. Under the finger it's felt whatever the setting.
+    private var sliderConfig: ElasticSliderConfig {
+        var config = ElasticSliderConfig.playbackProgress
+        config.feedbackWhenUntouched = skipHaptics
+        return config
+    }
 
     private var range: ClosedRange<Double> { 0 ... max(playback.duration, 1) }
 
@@ -47,7 +56,7 @@ struct TimingIndicator: View {
                 }
             )
         }
-        .sliderStyle(.playbackProgress)
+        .sliderStyle(sliderConfig)
         .frame(height: 60)
         .transformEffect(.identity)
         .onReceive(player.isAdvancingPublisher) { advancing = $0 }

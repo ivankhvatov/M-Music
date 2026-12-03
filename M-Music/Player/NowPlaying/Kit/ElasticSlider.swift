@@ -49,7 +49,9 @@ struct ElasticSlider<LeadingContent: View, TrailingContent: View>: View {
             }
         }
         .animation(.smooth(duration: 0.3, extraBounce: 0.3), value: isActive)
-        .sensoryFeedback(.increase, trigger: isValueExtreme) { config.defaultSensoryFeedback && $1 }
+        .sensoryFeedback(.increase, trigger: isValueExtreme) {
+            config.defaultSensoryFeedback && $1 && (isActive || config.feedbackWhenUntouched)
+        }
     }
 }
 
@@ -263,6 +265,9 @@ struct ElasticSliderConfig {
     let blendMode: BlendMode
     let syncLabelsStyle: Bool
     let defaultSensoryFeedback: Bool
+    /// Whether, with `defaultSensoryFeedback`, reaching an end of the range is felt with no finger
+    /// on the slider too: when its value is set from outside.
+    var feedbackWhenUntouched = true
 
     init(
         labelLocation: ElasticSliderConfig.LabelLocation = .side,

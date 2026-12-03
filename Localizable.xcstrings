@@ -2336,6 +2336,38 @@
         }
       }
     },
+    "Haptic feedback on skip" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haptisches Feedback beim Überspringen"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тактильный отклик при переключении"
+          }
+        }
+      }
+    },
+    "Haptic feedback on skip is the tap felt when you skip or restart a song. Dragging the progress bar to either end is felt either way." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Haptisches Feedback beim Überspringen“ ist das kurze Vibrieren, wenn du einen Titel überspringst oder neu startest. Das Ziehen des Fortschrittsbalkens an eines seiner Enden bleibt in jedem Fall spürbar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Тактильный отклик при переключении» — это вибрация при пропуске или перезапуске песни. При перетаскивании полосы прогресса в начало или конец отклик остается всегда."
+          }
+        }
+      }
+    },
     "Hello, World!" : {
 
     },
@@ -3829,7 +3861,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Информация об источнике, кодеке и битрейте (или глубины кодирования и частоты дискредитации для файлов без потерь) на экране проигрывателя."
+            "value" : "Информация об источнике, кодеке и битрейте (или глубине кодирования и частоте дискретизации для файлов без потерь) на экране проигрывателя."
           }
         }
       }

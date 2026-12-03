@@ -14,6 +14,7 @@ struct AppearanceSettingsView: View {
     @AppStorage("library.playlistsDisplayStyle") private var playlistsDisplayStyleStorage = LibraryDisplayStyle.grid.storageKey
     @AppStorage("library.albumsDisplayStyle") private var albumsDisplayStyleStorage = LibraryDisplayStyle.grid.storageKey
     @AppStorage(AudioInfoDisplaySettings.Keys.isEnabled) private var showAudioInfo = false
+    @AppStorage(SkipHapticsSettings.Keys.isEnabled) private var skipHaptics = true
     @AppStorage(OfflineModeSettings.Keys.showUnavailableInLists) private var showUnavailableInLists = true
     @AppStorage(OfflineModeSettings.Keys.showUnavailableInAlbums) private var showUnavailableInAlbums = true
     @AppStorage(OfflineModeSettings.Keys.showUnavailableInPlaylists) private var showUnavailableInPlaylists = true
@@ -160,10 +161,14 @@ struct AppearanceSettingsView: View {
                 }
                 Section {
                     Toggle("Show audio info", isOn: $showAudioInfo)
+                    Toggle("Haptic feedback on skip", isOn: $skipHaptics)
                 } header: {
                     Text("Player")
                 } footer: {
-                    Text("Shows the current playback source, codec, and bitrate (or bit depth/sample rate for a lossless codec) below the artist name in the expanded Now Playing view.")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Shows the current playback source, codec, and bitrate (or bit depth/sample rate for a lossless codec) below the artist name in the expanded Now Playing view.")
+                        Text("Haptic feedback on skip is the tap felt when you skip or restart a song. Dragging the progress bar to either end is felt either way.")
+                    }
                 }
                 Section {
                     Toggle("Show unavailable in lists", isOn: $showUnavailableInLists)
