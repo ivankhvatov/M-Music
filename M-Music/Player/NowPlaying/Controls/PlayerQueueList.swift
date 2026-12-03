@@ -28,8 +28,8 @@ struct PlayerQueueList: View, Equatable {
     @State private var fadingChainID: Int?
     @State private var releasedAdvanceID: Int?
     @State private var arrivedAdvanceID: Int?
-    /// When the current track last moved back, and the wait to move the rows down for it.
-    @State private var lastMoveBack: ContinuousClock.Instant?
+    /// How closely moves back follow each other, and the wait to move the rows down for the last.
+    @State private var backPace = SkipPace()
     @State private var pendingMoveBack: Task<Void, Never>?
     /// Where in the list the user last was, to warm the thumbnails around on resume.
     @State private var lastSeen = LastSeenIndex()
@@ -79,15 +79,12 @@ struct PlayerQueueList: View, Equatable {
     /// away, the rows hold still until the presses pause, and move down once for all that came
     /// back: moved at every press, they made going back through the songs stutter.
     private func showMoveBack(_ advance: PlayerManager.QueueAdvance) {
-        let now = ContinuousClock.now
-        let isPressedAgain = lastMoveBack.map { now - $0 < PlayerManager.skipSettleTime } ?? false
-        lastMoveBack = now
-        guard isPressedAgain else {
+        guard let wait = backPace.note() else {
             moveDown(for: advance)
             return
         }
         pendingMoveBack = Task { @MainActor in
-            try? await Task.sleep(for: PlayerManager.skipSettleTime)
+            try? await Task.sleep(for: wait)
             guard !Task.isCancelled else { return }
             moveDown(for: advance)
         }
