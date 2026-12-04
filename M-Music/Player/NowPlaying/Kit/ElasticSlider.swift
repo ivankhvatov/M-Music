@@ -14,10 +14,16 @@ struct ElasticSlider<LeadingContent: View, TrailingContent: View>: View {
     @GestureState private var isActive: Bool = false
     var onValueChanged: ((Double) -> Void)?
     var onActive: ((Bool) -> Void)?
+    /// How fast the value is moving on by itself, in its own units a second, as a song's position
+    /// does — nil for one that only moves when it's moved. With it the fill is drawn by Core
+    /// Animation (`GlidingFill`, which doesn't follow a stretch past the ends), and carries on from
+    /// each value to the next.
+    private var rate: Double?
 
     init(
         value: Binding<Double>,
         in range: ClosedRange<Double>,
+        rate: Double? = nil,
         leadingLabel: (() -> LeadingContent)? = nil,
         trailingLabel: (() -> TrailingContent)? = nil,
         onValueChanged: ((Double) -> Void)? = nil,
@@ -25,6 +31,7 @@ struct ElasticSlider<LeadingContent: View, TrailingContent: View>: View {
     ) {
         _value = value
         self.range = range
+        self.rate = rate
         lastStoredValue = value.wrappedValue
         self.leadingLabel = leadingLabel?()
         self.trailingLabel = trailingLabel?()
@@ -120,18 +127,25 @@ private extension ElasticSlider {
                     .fill(config.maximumTrackColor)
                     .blendMode(config.blendMode)
 
-                let fillWidth = max(0, normalized(value)
-                    * trackWidth(for: size.width, active: isActive)
-                    - leadingStretch
-                    + trailingStretch)
-                Capsule()
-                    .fill(isActive ? config.minimumTrackActiveColor : config.minimumTrackInactiveColor)
-                    .blendMode(isActive ? .normal : config.blendMode)
-                    .mask(
-                        Rectangle()
-                            .frame(width: fillWidth)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    )
+                let color = isActive ? config.minimumTrackActiveColor : config.minimumTrackInactiveColor
+                if let rate {
+                    GlidingFill(fraction: normalized(value), speed: rate / range.distance, color: color)
+                        .clipShape(Capsule())
+                        .allowsHitTesting(false)
+                } else {
+                    let fillWidth = max(0, normalized(value)
+                        * trackWidth(for: size.width, active: isActive)
+                        - leadingStretch
+                        + trailingStretch)
+                    Capsule()
+                        .fill(color)
+                        .blendMode(isActive ? .normal : config.blendMode)
+                        .mask(
+                            Rectangle()
+                                .frame(width: fillWidth)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        )
+                }
             }
             .preference(key: SizePreferenceKey.self, value: size)
             .frame(
