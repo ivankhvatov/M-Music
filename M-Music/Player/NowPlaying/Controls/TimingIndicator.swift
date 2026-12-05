@@ -3,14 +3,15 @@ import SwiftUI
 /// The scrubber row: elapsed/remaining time labels around an `ElasticSlider` bound to real
 /// playback position, seeking on release.
 ///
-/// While the song plays, Core Animation moves the bar's fill on (`GlidingFill`), and a
-/// `TimelineView` draws the labels `framesPerSecond` times a second, each time from where the player
-/// says the song is (`PlayerManager.livePosition`), which the fill is held to as well. It only runs
-/// on while the song is really advancing: carried forward on the clock from when playing was asked
-/// for, it drifted ahead of the song, and was pulled back at pauses and after skips.
+/// While the song plays, the bar and the labels are drawn `framesPerSecond` times a second by a
+/// `TimelineView`, each time from where the player says the song is (`PlayerManager.livePosition`).
+/// The position is asked for, never worked out between the player's updates — carried forward on a
+/// clock of its own it drifted ahead of the song, and was pulled back at pauses and after skips.
 struct TimingIndicator: View {
-    /// Often enough for the times to turn over when they should, and to catch a bar that's off.
-    private static let framesPerSecond: Double = 10
+    /// Even in a song a minute long the bar moves under a fifth of a point from one drawing to the
+    /// next at this rate. Drawn on every frame, it was most of what playing with the player open
+    /// cost.
+    private static let framesPerSecond: Double = 30
 
     private let player = PlayerManager.shared
     /// Its changes — a pause or a seek landing, a new song — draw the bar when no frames do.
@@ -34,20 +35,18 @@ struct TimingIndicator: View {
 
     private var range: ClosedRange<Double> { 0 ... max(playback.duration, 1) }
 
-    /// There's something to see move: the song advancing, with the player on screen, and no finger
-    /// on the bar. The player's own animations don't come into it — held until one was over, the
-    /// bar stood still and then jumped to where the song had got to.
-    private var isMoving: Bool { advancing && !presentation.accessoryVisible && !isDragging }
+    /// Frames are drawn only while there's something to see move: the song advancing, with the
+    /// player on screen. The player's own animations don't stop them — held until one was over,
+    /// the bar stood still and then jumped to where the song had got to.
+    private var drawsFrames: Bool { advancing && !presentation.accessoryVisible && !isDragging }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / Self.framesPerSecond, paused: !isMoving)) { _ in
+        TimelineView(.animation(minimumInterval: 1 / Self.framesPerSecond, paused: !drawsFrames)) { _ in
             // Asked for once per frame, so the bar and the labels agree.
             let position = isDragging ? progress : player.livePosition
             ElasticSlider(
                 value: Binding(get: { position }, set: { progress = $0 }),
                 in: range,
-                // A second of the song a second, once there's a length to measure it against.
-                rate: isMoving && playback.duration > 0 ? 1 : 0,
                 leadingLabel: { TimeLabel(seconds: position).equatable() },
                 trailingLabel: { TimeLabel(seconds: position - range.upperBound).equatable() },
                 onActive: { active in
