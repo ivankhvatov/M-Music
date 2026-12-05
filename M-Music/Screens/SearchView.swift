@@ -1,10 +1,3 @@
-//
-//  SearchView.swift
-//  M-Music
-//
-//  Created by Ivan on 04.07.2026.
-//
-
 import SwiftUI
 import UIKit
 
