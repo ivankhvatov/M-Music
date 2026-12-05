@@ -3,7 +3,7 @@ import UIKit
 
 enum NowPlayingLayout {
     static let compactHeight: CGFloat = 48
-    static let cardPaddings: CGFloat = 32
+    static let cardPaddings: CGFloat = 30
 
     static var safeAreaInsets: EdgeInsets {
         MainActor.assumeIsolated {

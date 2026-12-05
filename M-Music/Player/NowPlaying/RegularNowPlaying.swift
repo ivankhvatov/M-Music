@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// What the expanded player shows in place of its big artwork — set by the bottom row's toggles.
 /// Only one at a time: the queue and the lyrics are mutually exclusive.
@@ -54,11 +55,12 @@ struct RegularChrome: View {
     private var isCompact: Bool { panel != .artwork }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: RegularNowPlayingLayout.Const.stackSpacing) {
             grip
             Color.clear
                 .frame(height: RegularNowPlayingLayout.artworkHeight(for: size, compact: isCompact))
-                .padding(.vertical, RegularNowPlayingLayout.artworkVerticalPadding(for: size, compact: isCompact))
+                .padding(.top, RegularNowPlayingLayout.artworkTopPadding(for: size, compact: isCompact))
+                .padding(.bottom, RegularNowPlayingLayout.artworkBottomPadding(for: size, compact: isCompact))
                 .padding(.horizontal, RegularNowPlayingLayout.Const.horizontalPadding)
             lowerRegion
         }
@@ -113,9 +115,8 @@ struct RegularChrome: View {
     /// the queue to the lyrics (or back) leaves all that as it is and just swaps what's in the
     /// panel: the one leaving moves down and fades while the one arriving moves up and fades in.
     private var lowerRegion: some View {
-        // The scrubber's gap to the title scales with the space available, hence the reader.
-        GeometryReader { geometry in
-            let spacing = geometry.size.height * 0.04
+        // The reader takes exactly the room left under the artwork, its content pinned to the top.
+        GeometryReader { _ in
             VStack(spacing: 0) {
                 PlayerTrackTitle(
                     isCompact: isCompact,
@@ -123,7 +124,7 @@ struct RegularChrome: View {
                     marqueesActive: marqueesActive,
                     marqueeRestartToken: marqueeRestartToken
                 )
-                .padding(.bottom, isCompact ? -RegularNowPlayingLayout.queueTitleRise : spacing * 2)
+                .padding(.bottom, isCompact ? -RegularNowPlayingLayout.queueTitleRise : RegularNowPlayingLayout.titleBottomPadding(for: size))
                 // Pinned to the top of this frame, which is itself pinned to the title's bottom
                 // edge: the panel is carried up (and back down) rigidly with the title, at exactly
                 // its speed, rising out from behind the scrubber below — whose top edge the clip
@@ -303,8 +304,8 @@ struct RegularChrome: View {
     private var grip: some View {
         Capsule()
             .fill(.white.opacity(0.3))
-            .frame(width: 70, height: 5)
-            .padding(.vertical, 12)
+            .frame(width: 70, height: RegularNowPlayingLayout.Const.gripCapsuleHeight)
+            .padding(.vertical, RegularNowPlayingLayout.Const.gripVerticalPadding)
             .contentShape(.rect)
             .onTapGesture(perform: onCollapse)
     }
@@ -397,12 +398,13 @@ struct RegularArtwork: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: RegularNowPlayingLayout.Const.stackSpacing) {
             Color.clear
-                .frame(width: 70, height: 5)
-                .padding(.vertical, 12)
+                .frame(width: 70, height: RegularNowPlayingLayout.Const.gripCapsuleHeight)
+                .padding(.vertical, RegularNowPlayingLayout.Const.gripVerticalPadding)
             artwork
-                .padding(.vertical, RegularNowPlayingLayout.artworkVerticalPadding(for: size, compact: isCompact))
+                .padding(.top, RegularNowPlayingLayout.artworkTopPadding(for: size, compact: isCompact))
+                .padding(.bottom, RegularNowPlayingLayout.artworkBottomPadding(for: size, compact: isCompact))
                 .padding(.horizontal, isCompact ? NowPlayingLayout.cardPaddings : RegularNowPlayingLayout.Const.horizontalPadding)
                 .frame(maxWidth: .infinity, alignment: isCompact ? .leading : .center)
             Spacer(minLength: 0)
@@ -461,7 +463,18 @@ struct RegularArtwork: View {
 
 enum RegularNowPlayingLayout {
     enum Const {
-        static let horizontalPadding: CGFloat = 25
+        static let horizontalPadding: CGFloat = 20
+        /// See `mediaSpacing(for:)`: what the room above the progress bar is worked out from. Raising
+        /// any of these widens all three gaps, moving the progress bar down and leaving the buttons
+        /// less room.
+        static let artworkMargin: CGFloat = 30
+        static let smallScreenArtworkMargin: CGFloat = 10
+        static let titleGapShare: CGFloat = 0.08
+        static let gripCapsuleHeight: CGFloat = 5
+        /// Above and below the grip's capsule.
+        static let gripVerticalPadding: CGFloat = 12
+        /// Between the grip, the artwork and what's under it, in `RegularChrome` and `RegularArtwork`.
+        static let stackSpacing: CGFloat = 12
         /// How much the artwork shrinks (per side) while paused — see `RegularArtwork.artwork`.
         static let pausedInset: CGFloat = 48
         /// Side of the artwork's small top-left square while the queue is showing.
@@ -473,8 +486,52 @@ enum RegularNowPlayingLayout {
         compact ? Const.queueArtworkSide : size.width - Const.horizontalPadding * 2
     }
 
-    static func artworkVerticalPadding(for size: CGSize, compact: Bool = false) -> CGFloat {
-        compact ? 0 : (size.height < 700 ? 10 : 30)
+    /// The one gap seen three times down the player: from the grip capsule to the artwork, from the
+    /// artwork to the song's title, and from the artist's name (or the audio-info line under it) to
+    /// the progress bar.
+    ///
+    /// It's the average of what the three would be with the artwork given `artworkMargin` above and
+    /// below and the title `titleGapShare` of the room left under it. So it only moves the artwork
+    /// and the title: the three add up to the same, and the progress bar and the buttons under it
+    /// stay where that would have put them, with the same space between them.
+    static func mediaSpacing(for size: CGSize) -> CGFloat {
+        let margin = size.height < 700 ? Const.smallScreenArtworkMargin : Const.artworkMargin
+        let insets = NowPlayingLayout.safeAreaInsets
+        let gripHeight = Const.gripCapsuleHeight + Const.gripVerticalPadding * 2
+        let roomUnderArtwork = size.height - insets.top - insets.bottom - gripHeight
+            - Const.stackSpacing * 2 - artworkHeight(for: size) - margin * 2
+        let gripToArtwork = Const.gripVerticalPadding + Const.stackSpacing + margin
+        let artworkToTitle = margin + Const.stackSpacing + titleCapInset
+        let artistToBar = artistDescent + max(roomUnderArtwork, 0) * Const.titleGapShare + scrubberBarInset
+        return (gripToArtwork + artworkToTitle + artistToBar) / 3
+    }
+
+    /// How far below the top of its frame the title's capitals start.
+    private static var titleCapInset: CGFloat {
+        let font = UIFont.preferred(.title3, weight: .semibold)
+        return font.ascender - font.capHeight
+    }
+
+    /// How far the artist's frame goes on below its baseline.
+    private static var artistDescent: CGFloat {
+        -UIFont.preferred(.body).descender
+    }
+
+    /// The space above the artwork's placeholder that makes the grip-to-artwork gap `mediaSpacing`:
+    /// what the grip leaves under its capsule and the stack's spacing already give part of it.
+    static func artworkTopPadding(for size: CGSize, compact: Bool = false) -> CGFloat {
+        compact ? 0 : mediaSpacing(for: size) - Const.gripVerticalPadding - Const.stackSpacing
+    }
+
+    /// The space below the artwork that puts the top of the title's capitals `mediaSpacing` under it.
+    static func artworkBottomPadding(for size: CGSize, compact: Bool = false) -> CGFloat {
+        compact ? 0 : max(mediaSpacing(for: size) - Const.stackSpacing - titleCapInset, 0)
+    }
+
+    /// The space under the title block that puts the progress bar `mediaSpacing` below the artist's
+    /// baseline (the scrubber's frame starts above its bar).
+    static func titleBottomPadding(for size: CGSize) -> CGFloat {
+        max(mediaSpacing(for: size) - artistDescent - scrubberBarInset, 0)
     }
 
     /// How far right of its normal edge the title/artist start with the queue showing: past the
@@ -487,7 +544,7 @@ enum RegularNowPlayingLayout {
 
     /// How far up the title/artist move with the queue showing: from just below the artwork's row
     /// (the artwork's height plus `RegularChrome`'s 12pt spacing) onto it.
-    static let queueTitleRise = Const.queueArtworkSide + 12
+    static let queueTitleRise = Const.queueArtworkSide + Const.stackSpacing
 }
 
 extension Animation {
