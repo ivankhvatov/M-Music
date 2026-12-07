@@ -30,16 +30,6 @@ struct PlayerButton<Content: View>: View {
             // A new identity starts every layer at its resting value, whatever was left over — and
             // drops a symbol swap made in the background, which would otherwise play on the way back.
             .id(activity.foregroundCount)
-            .onChange(of: activity.foregroundCount) {
-                // The press state goes too, with no animation: a press the system cancelled by
-                // taking the app away never reaches `onEnded`.
-                var instant = Transaction()
-                instant.disablesAnimations = true
-                withTransaction(instant) {
-                    pressed = false
-                    showCircle = false
-                }
-            }
     }
 
     private var content: some View {
@@ -68,18 +58,24 @@ struct PlayerButton<Content: View>: View {
                         pressed = true
                     }
                 },
+                onReleased: release,
                 onEnded: {
                     guard isEnabled else { return }
-                    highlightFade?.cancel()
-                    highlightFade = Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(150))
-                        guard !Task.isCancelled else { return }
-                        withAnimation(.playerButtonPress) { showCircle = false }
-                    }
-                    withAnimation(.playerButtonPress) { pressed = false }
                     onEnded?()
                 }
             )
+    }
+
+    /// Lets the button back up. After any press, not only a completed one, and even if it has been
+    /// disabled meanwhile: left to the tap, a cancelled press stayed down until the next one.
+    private func release() {
+        highlightFade?.cancel()
+        highlightFade = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            withAnimation(.playerButtonPress) { showCircle = false }
+        }
+        withAnimation(.playerButtonPress) { pressed = false }
     }
 }
 

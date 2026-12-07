@@ -41,6 +41,7 @@ struct ElasticSlider<LeadingContent: View, TrailingContent: View>: View {
             }
         }
         .onChange(of: isActive) {
+            if !isActive { settle() }
             onActive?(isActive)
         }
         .onChange(of: value) {
@@ -48,10 +49,36 @@ struct ElasticSlider<LeadingContent: View, TrailingContent: View>: View {
                 lastStoredValue = value
             }
         }
-        .animation(.smooth(duration: 0.3, extraBounce: 0.3), value: isActive)
+        .animation(.elasticSliderActivity, value: isActive)
         .sensoryFeedback(.increase, trigger: isValueExtreme) {
             config.defaultSensoryFeedback && $1 && (isActive || config.feedbackWhenUntouched)
         }
+    }
+}
+
+private extension Animation {
+    /// The slider growing under a finger, and shrinking and springing back without it.
+    static var elasticSliderActivity: Animation { .smooth(duration: 0.3, extraBounce: 0.3) }
+}
+
+/// A capsule filled from its leading end for `fraction` of its length.
+///
+/// One shape, rather than a capsule masked by a rectangle: as the bar shrank the two could move out
+/// of step, and the rectangle's straight edge showed inside the rounded end.
+private struct CapsuleFill: Shape {
+    var fraction: CGFloat
+
+    var animatableData: CGFloat {
+        get { fraction }
+        set { fraction = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let capsule = Capsule().path(in: rect)
+        guard fraction < 1 else { return capsule }
+        // From a point before the capsule, so that no edge of the cut lies along its end.
+        let cut = CGRect(x: rect.minX - 1, y: rect.minY, width: rect.width * max(fraction, 0) + 1, height: rect.height)
+        return capsule.intersection(Path(cut))
     }
 }
 
@@ -63,6 +90,17 @@ private struct SizePreferenceKey: PreferenceKey {
 }
 
 private extension ElasticSlider {
+    /// Takes the stretch out of the track and starts the next drag from where this one left off.
+    ///
+    /// Called by a drag that ends, and again as the slider stops being active: a cancelled drag
+    /// (the system takes the touch for itself) never ends, and left the track stretched, with the
+    /// next drag starting from where this one had.
+    func settle() {
+        lastStoredValue = value
+        guard stretchingValue != 0 else { return }
+        withAnimation(.elasticSliderActivity) { stretchingValue = 0 }
+    }
+
     var isValueExtreme: Bool {
         value == range.lowerBound || value == range.upperBound
     }
@@ -124,14 +162,11 @@ private extension ElasticSlider {
                     * trackWidth(for: size.width, active: isActive)
                     - leadingStretch
                     + trailingStretch)
-                Capsule()
+                // The capsule's own length, which the stretch adds to.
+                let length = trackWidth(for: size.width, active: isActive) + leadingStretch + trailingStretch
+                CapsuleFill(fraction: length > 0 ? min(fillWidth / length, 1) : 0)
                     .fill(isActive ? config.minimumTrackActiveColor : config.minimumTrackInactiveColor)
                     .blendMode(isActive ? .normal : config.blendMode)
-                    .mask(
-                        Rectangle()
-                            .frame(width: fillWidth)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    )
             }
             .preference(key: SizePreferenceKey.self, value: size)
             .frame(
@@ -165,8 +200,7 @@ private extension ElasticSlider {
                         onValueChanged?(self.value)
                     }
                     .onEnded { _ in
-                        lastStoredValue = value
-                        stretchingValue = 0
+                        settle()
                     }
             )
         }
