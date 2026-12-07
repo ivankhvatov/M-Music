@@ -2,23 +2,24 @@ import CoreGraphics
 import simd
 
 extension CGImage {
-    /// The album and playlist screens' background with "Dominant" chosen (see
-    /// `ArtworkBackgroundStyle`), as sRGB from 0 to 1: the colour most of the image is made of,
-    /// made richer and very dark.
-    func dominantBackgroundRGB() -> SIMD3<Float>? {
+    /// The colour most of the image is made of, as sRGB from 0 to 1 — what the album and playlist
+    /// screens' background starts from with "Dominant" chosen (see `ArtworkBackgroundStyle`).
+    func dominantRGB() -> SIMD3<Float>? {
         guard let pixels = DominantColor.pixels(of: self),
               let color = DominantColor.densestColor(of: pixels)
         else { return nil }
-        return DominantColor.background(from: color / 255)
+        return color / 255
     }
 }
 
-/// The steps of `CGImage.dominantBackgroundRGB()`. The numbers here were fitted to the background
-/// colours another player shows for the same artworks, so change them together with a comparison.
+/// The steps of the "Dominant" background: `CGImage.dominantRGB()`, then `background(from:)`. The
+/// numbers here were fitted to the background colours another player shows for the same artworks,
+/// so change them together with a comparison.
 enum DominantColor {
     /// Raise this whenever the same artwork starts giving a different color: the colors cached
-    /// before (see `ArtworkBackgroundStyle.cacheVersion`) are then worked out again.
-    static let version = 1
+    /// before (see `ArtworkBackgroundStyle.cacheVersion`) are then worked out again. (2 was a
+    /// variant that was tried and dropped, but may still be cached on a device.)
+    static let version = 3
 
     private static let side = 100
     /// Bins per channel of the colour histogram.

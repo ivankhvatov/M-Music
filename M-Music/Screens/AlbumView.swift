@@ -48,11 +48,10 @@ struct AlbumView: View {
     @State private var isStarred: Bool
     @AppStorage(ArtworkBackgroundStyle.storageKey) private var backgroundStyle = ArtworkBackgroundStyle.average.stored
     /// The screen's background, taken from the artwork the way "Background color" is set to (see
-    /// `ArtworkBackgroundStyle`), and the slightly darker one behind the related albums. Stored
-    /// rather than computed in `body`: both cost real CPU, so `updateBackground(from:)` works them
-    /// out only when the artwork or the setting changes.
-    @State private var backgroundColor: Color
-    @State private var relatedSectionBackground: Color
+    /// `ArtworkBackgroundStyle`), for both appearances; nil until it's known. Stored rather than
+    /// computed in `body`: it costs real CPU, so `updateBackground(from:)` works it out only when
+    /// the artwork or the setting changes.
+    @State private var background: ArtworkBackground?
     /// The artwork the colours come from, kept to recolour the screen when the setting changes.
     @State private var artworkImage: UIImage?
 
@@ -87,19 +86,11 @@ struct AlbumView: View {
     /// Where the user last was in each related-albums carousel, to warm around on resume.
     @State private var lastSeen = LastSeenIndex()
 
-    /// `init` runs for every `AlbumView(...)` a parent constructs — including one per card in the
-    /// related-album carousels, on every parent re-render — and these two go through `UIColor`'s
-    /// HSB bridge, so they're computed once here instead of per init.
-    private static let placeholderBackground = Color(.systemBackground).darkened()
-    private static let placeholderRelatedSectionBackground = Color(.systemBackground).darkened().darkened(by: 0.8)
-
     init(album: AlbumID3, zoomNamespace: Namespace.ID? = nil, openedFromArtistID: String? = nil) {
         self.album = album
         self.zoomNamespace = zoomNamespace
         self.openedFromArtistID = openedFromArtistID
         _isStarred = State(initialValue: album.isStarred)
-        _backgroundColor = State(initialValue: Self.placeholderBackground)
-        _relatedSectionBackground = State(initialValue: Self.placeholderRelatedSectionBackground)
         let artworkId = album.coverArt ?? album.id.raw
         _artworkId = State(initialValue: artworkId)
         _artworkURL = State(initialValue: ArtworkRequest.albumHeader(artworkId).url)
@@ -114,7 +105,6 @@ struct AlbumView: View {
                 albumList
             }
         }
-        .darkAppearance()
         .tint(.primary)
         .onAppResume { rewarmAfterResume() }
         .onChange(of: backgroundStyle) {
@@ -164,6 +154,9 @@ struct AlbumView: View {
         }
     }
 
+    private var backgroundColor: UIColor { background?.color ?? .systemBackground }
+    private var relatedSectionColor: UIColor { background?.relatedSectionColor ?? .systemBackground }
+
     /// UIKit's list rather than SwiftUI's views in a scroll view — see `NativeList`.
     var albumList: some View {
         // Once for the whole update: offline, it filters every song.
@@ -174,8 +167,8 @@ struct AlbumView: View {
             id: { $0.id.raw },
             row: { row(for: $0, in: songs) },
             style: NativeListStyle(
-                background: UIColor(backgroundColor),
-                backgroundBelow: hasRelated ? UIColor(relatedSectionBackground) : nil
+                background: backgroundColor,
+                backgroundBelow: hasRelated ? relatedSectionColor : nil
             ),
             above: [hosted(
                 "header", albumHeader(), insets: EdgeInsets(top: 16, leading: 16, bottom: 20, trailing: 16)
@@ -183,7 +176,7 @@ struct AlbumView: View {
             below: [hosted(
                 "footer", albumFooter(), insets: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16)
             )] + (hasRelated ? [hosted(
-                "related", relatedAlbumsSection().background(relatedSectionBackground), insets: EdgeInsets()
+                "related", relatedAlbumsSection().background(Color(uiColor: relatedSectionColor)), insets: EdgeInsets()
             )] : []),
             onSelect: { track in
                 guard let index = songs.firstIndex(where: { $0.id == track.id }) else { return }
@@ -594,12 +587,11 @@ struct AlbumView: View {
         let style = backgroundStyle
         let artworkId = artworkId
         Task {
-            let color = await ArtworkBackgroundStyle(stored: style)
+            let result = await ArtworkBackgroundStyle(stored: style)
                 .backgroundColor(for: image, of: .album(album.id.raw), artworkId: artworkId)
             // A newer artwork or setting has an update of its own on the way.
-            guard let color, image === artworkImage, style == backgroundStyle else { return }
-            backgroundColor = color
-            relatedSectionBackground = color.darkened(by: 0.8)
+            guard let result, image === artworkImage, style == backgroundStyle else { return }
+            background = result
         }
     }
 
@@ -690,10 +682,11 @@ struct AlbumView: View {
                         .font(.system(size: 16))
                         .fontWeight(.semibold)
                 }
-                .foregroundStyle(backgroundColor)
+                .foregroundStyle(Color(uiColor: backgroundColor))
                 .padding(.horizontal, 20)
                 .frame(height: 48)
-                .background(Color.white)
+                // White in dark mode, black in light mode.
+                .background(Color.primary)
                 .clipShape(Capsule())
             }
             .disabled(songs.isEmpty)

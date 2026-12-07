@@ -928,18 +928,18 @@
         }
       }
     },
-    "Average blends all the artwork's colors. Dominant takes the color that covers most of the artwork, makes it richer and very dark. Prominent takes the most common color apart from near-black and near-white, darkened if it's bright." : {
+    "Average blends all the artwork's colors. Dominant takes the color that covers most of the artwork and makes it richer. Prominent takes the most common color apart from near-black and near-white. The color is then darkened in Dark Mode and lightened in Light Mode." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Durchschnitt mischt alle Farben des Covers. Dominant nimmt die Farbe, die den größten Teil des Covers einnimmt, und macht sie kräftiger und sehr dunkel. Markant nimmt die häufigste Farbe außer Fast-Schwarz und Fast-Weiß und dunkelt sie ab, wenn sie hell ist."
+            "value" : "Durchschnitt mischt alle Farben des Covers. Dominant nimmt die Farbe, die den größten Teil des Covers einnimmt, und macht sie kräftiger. Markant nimmt die häufigste Farbe außer Fast-Schwarz und Fast-Weiß. Die Farbe wird dann im Dunkelmodus abgedunkelt und im Hellmodus aufgehellt."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "«Средний» смешивает все цвета обложки. «Преобладающий» берёт цвет, занимающий большую часть обложки, делает его насыщеннее и очень тёмным. «Заметный» берёт самый частый цвет, кроме почти чёрного и почти белого, и затемняет его, если он светлый."
+            "value" : "«Средний» смешивает все цвета обложки. «Преобладающий» берёт цвет, занимающий большую часть обложки, и делает его насыщеннее. «Заметный» берёт самый частый цвет, кроме почти чёрного и почти белого. Затем в тёмном оформлении цвет затемняется, а в светлом — осветляется."
           }
         }
       }

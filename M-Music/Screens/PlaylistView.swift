@@ -27,8 +27,8 @@ struct PlaylistView: View {
     @State private var loadError: String?
 
     @AppStorage(ArtworkBackgroundStyle.storageKey) private var backgroundStyle = ArtworkBackgroundStyle.average.stored
-    /// See `AlbumView.backgroundColor`.
-    @State private var backgroundColor: Color
+    /// See `AlbumView.background`.
+    @State private var background: ArtworkBackground?
     /// The artwork the colour comes from, kept to recolour the screen when the setting changes.
     @State private var artworkImage: UIImage?
 
@@ -71,15 +71,9 @@ struct PlaylistView: View {
     /// The song a row's menu opened the "Add to playlist" sheet for.
     @State private var songToAdd: Child?
 
-    /// `init` runs for every `PlaylistView(...)` a list constructs — one per realized row/card,
-    /// on every parent re-render — and `darkened()` goes through `UIColor`'s HSB bridge, so the
-    /// placeholder is computed once here instead of per init.
-    private static let placeholderBackground = Color(.systemBackground).darkened()
-
     init(playlist: PlaylistSummary, zoomNamespace: Namespace.ID? = nil) {
         self.playlist = playlist
         self.zoomNamespace = zoomNamespace
-        _backgroundColor = State(initialValue: Self.placeholderBackground)
         let artworkId = playlist.coverArt ?? playlist.id.raw
         _artworkId = State(initialValue: artworkId)
         _artworkURL = State(initialValue: ArtworkRequest.playlistHeader(artworkId).url)
@@ -94,7 +88,6 @@ struct PlaylistView: View {
                 playlistList
             }
         }
-        .darkAppearance()
         .onChange(of: backgroundStyle) {
             if let artworkImage { updateBackground(from: artworkImage) }
         }
@@ -146,6 +139,8 @@ struct PlaylistView: View {
         }
     }
 
+    private var backgroundColor: UIColor { background?.color ?? .systemBackground }
+
     /// UIKit's list rather than SwiftUI's — see `NativeList`.
     var playlistList: some View {
         // Once for the whole update: it numbers and filters every song.
@@ -154,7 +149,7 @@ struct PlaylistView: View {
             items: isLoadingSongs || loadError != nil ? [] : songs,
             id: \.instanceID,
             row: { row(for: $0, in: songs) },
-            style: NativeListStyle(background: UIColor(backgroundColor), bouncesWhenShort: false),
+            style: NativeListStyle(background: backgroundColor, bouncesWhenShort: false),
             // The first song's row leaves 12 pt above its line: with these 8, the line is as far under
             // the buttons as an album's.
             above: [hosted(
@@ -505,11 +500,11 @@ struct PlaylistView: View {
         let style = backgroundStyle
         let artworkId = artworkId
         Task {
-            let color = await ArtworkBackgroundStyle(stored: style)
+            let result = await ArtworkBackgroundStyle(stored: style)
                 .backgroundColor(for: image, of: .playlist(playlist.id.raw), artworkId: artworkId)
             // A newer artwork or setting has an update of its own on the way.
-            guard let color, image === artworkImage, style == backgroundStyle else { return }
-            backgroundColor = color
+            guard let result, image === artworkImage, style == backgroundStyle else { return }
+            background = result
         }
     }
 
@@ -606,10 +601,11 @@ struct PlaylistView: View {
                         .font(.system(size: 16))
                         .fontWeight(.semibold)
                 }
-                .foregroundStyle(backgroundColor)
+                .foregroundStyle(Color(uiColor: backgroundColor))
                 .padding(.horizontal, 20)
                 .frame(height: 48)
-                .background(Color.white)
+                // White in dark mode, black in light mode.
+                .background(Color.primary)
                 .clipShape(Capsule())
             }
             .disabled(songs.isEmpty)

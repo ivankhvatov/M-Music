@@ -35,10 +35,15 @@ private func skyArtwork(side: Int = 100) -> CGImage {
     }.cgImage!
 }
 
-/// Whether the image's dominant background is `expected`, give or take the rounding to 8 bits.
-private func background(of image: CGImage, is expected: SIMD3<Float>) -> Bool {
-    guard let color = image.dominantBackgroundRGB() else { return false }
+/// Whether `color` is `expected`, give or take the rounding to 8 bits.
+private func isClose(_ color: SIMD3<Float>?, to expected: SIMD3<Float>) -> Bool {
+    guard let color else { return false }
     return abs(color - expected).max() < 0.01
+}
+
+/// Whether the image's dominant background in dark mode is `expected`.
+private func background(of image: CGImage, is expected: SIMD3<Float>) -> Bool {
+    isClose(ArtworkBackgroundStyle.dominant.backgroundColor(for: UIImage(cgImage: image))?.dark, to: expected)
 }
 
 private func abs(_ vector: SIMD3<Float>) -> SIMD3<Float> {
@@ -58,8 +63,8 @@ struct ArtworkBackgroundTests {
     }
 
     @Test func theSameArtworkGivesTheSameColorAtAnySize() throws {
-        let small = try #require(skyArtwork(side: 300).dominantBackgroundRGB())
-        #expect(background(of: skyArtwork(side: 900), is: small))
+        let small = try #require(skyArtwork(side: 300).dominantRGB())
+        #expect(isClose(skyArtwork(side: 900).dominantRGB(), to: small))
     }
 
     @Test func aColorKeepsItsHueAndGetsRicherAndVeryDark() {
@@ -84,7 +89,7 @@ struct ArtworkBackgroundTests {
         let owner: BackgroundColorOwner = forPlaylist ? .playlist(id) : .album(id)
         let blue = UIImage(cgImage: artwork([0.2, 0.4, 0.6]))
         let red = UIImage(cgImage: artwork([0.8, 0, 0]))
-        func color(_ image: UIImage, cover: String) async -> Color? {
+        func color(_ image: UIImage, cover: String) async -> ArtworkBackground? {
             await ArtworkBackgroundStyle.dominant.backgroundColor(for: image, of: owner, artworkId: cover)
         }
         let blueColor = ArtworkBackgroundStyle.dominant.backgroundColor(for: blue)
@@ -140,7 +145,7 @@ struct ArtworkBackgroundTests {
         let album = "test-\(UUID().uuidString)"
         let blue = UIImage(cgImage: artwork([0.2, 0.4, 0.6]))
         let red = UIImage(cgImage: artwork([0.8, 0, 0]))
-        func color(_ style: ArtworkBackgroundStyle, _ image: UIImage) async -> Color? {
+        func color(_ style: ArtworkBackgroundStyle, _ image: UIImage) async -> ArtworkBackground? {
             await style.backgroundColor(for: image, of: .album(album), artworkId: "c1")
         }
 
@@ -168,9 +173,43 @@ struct ArtworkBackgroundTests {
     @Test func aProminentBackgroundIsNoBrighterThanItsLimit() throws {
         let bright = UIImage(cgImage: artwork([0.2, 0.4, 0.9]))
         let color = try #require(ArtworkBackgroundStyle.prominent.backgroundColor(for: bright))
-        var brightness: CGFloat = 0
-        UIColor(color).getHue(nil, saturation: nil, brightness: &brightness, alpha: nil)
-        #expect(abs(brightness - ArtworkBackgroundStyle.prominentMaxBrightness) < 0.01)
+        #expect(Swift.abs(color.dark.max() - ArtworkBackgroundStyle.prominentMaxBrightness) < 0.01)
+        // In light mode, the same distance from white.
+        #expect(Swift.abs(color.light.min() - (1 - ArtworkBackgroundStyle.prominentMaxBrightness)) < 0.01)
+    }
+
+    @Test func lightModeIsDarkModeReversed() {
+        let blue = UIImage(cgImage: artwork([0.2, 0.4, 0.6]))
+        let average = ArtworkBackgroundStyle.average.backgroundColor(for: blue)
+        #expect(isClose(average?.dark, to: [0.117, 0.233, 0.35]))
+        #expect(isClose(average?.light, to: [0.65, 0.737, 0.825]))
+
+        // HSL saturation 10% becomes 24%, lightness 50% becomes 90%.
+        let grayBlue = UIImage(cgImage: artwork([0.45, 0.5, 0.55]))
+        let dominant = ArtworkBackgroundStyle.dominant.backgroundColor(for: grayBlue)
+        #expect(isClose(dominant?.light, to: [0.876, 0.9, 0.924]))
+    }
+
+    @Test func aColorAlreadyLightEnoughStaysAsItIsInLightMode() {
+        let white = UIImage(cgImage: artwork([1, 1, 1]))
+        for style in ArtworkBackgroundStyle.allCases {
+            #expect(isClose(style.backgroundColor(for: white)?.light, to: [1, 1, 1]))
+        }
+    }
+
+    @Test func theBackgroundFollowsTheAppearance() {
+        let background = ArtworkBackground(dark: [0.1, 0.2, 0.3], light: [0.7, 0.8, 0.9])
+        func channels(_ color: UIColor, _ appearance: UIUserInterfaceStyle) -> SIMD3<Float> {
+            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+            color.resolvedColor(with: UITraitCollection(userInterfaceStyle: appearance))
+                .getRed(&red, green: &green, blue: &blue, alpha: nil)
+            return SIMD3(Float(red), Float(green), Float(blue))
+        }
+        #expect(isClose(channels(background.color, .dark), to: background.dark))
+        #expect(isClose(channels(background.color, .light), to: background.light))
+        // The related albums' backdrop goes a step further the same way in each.
+        #expect(isClose(channels(background.relatedSectionColor, .dark), to: [0.08, 0.16, 0.24]))
+        #expect(isClose(channels(background.relatedSectionColor, .light), to: [0.76, 0.84, 0.92]))
     }
 
     @Test func theAverageColorIsNotCached() async {

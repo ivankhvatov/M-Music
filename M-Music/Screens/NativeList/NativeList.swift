@@ -236,8 +236,6 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
     func show(_ list: NativeList<Item>, environment: EnvironmentValues) {
         loadViewIfNeeded()
         self.list = list
-        // For a screen that's dark where the app isn't.
-        collectionView.overrideUserInterfaceStyle = environment.colorScheme == .dark ? .dark : .light
         apply(list.style)
         if list.onRefresh == nil {
             collectionView.refreshControl = nil
