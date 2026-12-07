@@ -1424,6 +1424,38 @@
         }
       }
     },
+    "Show album" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Album anzeigen"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывать альбом"
+          }
+        }
+      }
+    },
+    "Show album adds the album's title after the artist name in the expanded Now Playing view, separated by a dot." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Album anzeigen“ hängt in der erweiterten Ansicht „Wiedergabe“ den Albumtitel, durch einen Punkt getrennt, an den Künstlernamen an."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Показывать альбом» добавляет название альбома после имени исполнителя на экране проигрывателя через точку."
+          }
+        }
+      }
+    },
     "Station name" : {
       "localizations" : {
         "de" : {
