@@ -155,7 +155,9 @@ struct AlbumView: View {
     }
 
     private var backgroundColor: UIColor { background?.color ?? .systemBackground }
-    private var relatedSectionColor: UIColor { background?.relatedSectionColor ?? .systemBackground }
+    private var relatedSectionColor: UIColor {
+        ArtworkBackgroundStyle(stored: backgroundStyle).relatedSectionColor(for: background)
+    }
 
     /// UIKit's list rather than SwiftUI's views in a scroll view — see `NativeList`.
     var albumList: some View {

@@ -197,6 +197,14 @@ struct ArtworkBackgroundTests {
         }
     }
 
+    @Test func aPlainBackgroundIsBlackOrWhiteWhateverTheArtwork() {
+        let blue = UIImage(cgImage: artwork([0.2, 0.4, 0.6]))
+        let background = ArtworkBackgroundStyle.plain.backgroundColor(for: blue)
+        #expect(background == ArtworkBackground(dark: [0, 0, 0], light: [1, 1, 1]))
+        // Its related albums are on gray, even before there's an artwork.
+        #expect(ArtworkBackgroundStyle.plain.relatedSectionColor(for: nil) == .secondarySystemBackground)
+    }
+
     @Test func theBackgroundFollowsTheAppearance() {
         let background = ArtworkBackground(dark: [0.1, 0.2, 0.3], light: [0.7, 0.8, 0.9])
         func channels(_ color: UIColor, _ appearance: UIUserInterfaceStyle) -> SIMD3<Float> {

@@ -15,6 +15,8 @@ enum ArtworkBackgroundStyle: LocalizedStringKey, CaseIterable {
     /// The artwork's most common colour apart from near-black and near-white (see
     /// `UIImage.dominantColors(count:)`), darkened to `prominentMaxBrightness` if it's brighter.
     case prominent = "Prominent"
+    /// No colour from the artwork: black in dark mode, white in light mode.
+    case plain = "Plain"
 
     static let storageKey = "albums.backgroundColor"
 
@@ -33,6 +35,7 @@ enum ArtworkBackgroundStyle: LocalizedStringKey, CaseIterable {
         case .average: return "average"
         case .dominant: return "dominant"
         case .prominent: return "prominent"
+        case .plain: return "plain"
         }
     }
 
@@ -43,10 +46,10 @@ enum ArtworkBackgroundStyle: LocalizedStringKey, CaseIterable {
     /// For a style whose colour is cached, the version of how it's worked out: raise it whenever
     /// the same artwork starts giving a different colour, and the colours cached before are worked
     /// out again. Nil for the average colour, which is cheap enough to take from the image each
-    /// time.
+    /// time, and for `plain`, which takes nothing from it.
     var cacheVersion: Int? {
         switch self {
-        case .average: return nil
+        case .average, .plain: return nil
         case .dominant: return DominantColor.version
         case .prominent: return 2
         }
@@ -79,6 +82,14 @@ enum ArtworkBackgroundStyle: LocalizedStringKey, CaseIterable {
         return background(from: rgb)
     }
 
+    /// What goes behind an album's related albums, given the screen's background (nil until it's
+    /// known). Plain's black or white has no further shade to step to, so it gets the system's
+    /// gray, which doesn't wait for the artwork.
+    func relatedSectionColor(for background: ArtworkBackground?) -> UIColor {
+        if self == .plain { return .secondarySystemBackground }
+        return background?.relatedSectionColor ?? .systemBackground
+    }
+
     /// The colour the style takes from the artwork, as sRGB from 0 to 1.
     private func extractedRGB(for image: UIImage) -> SIMD3<Float>? {
         let color: Color?
@@ -91,6 +102,9 @@ enum ArtworkBackgroundStyle: LocalizedStringKey, CaseIterable {
             // An artwork that's all near-black and near-white has no such colour: its average
             // stands in.
             color = image.dominantColors(count: 1).first ?? image.averageColor()
+        case .plain:
+            // Any colour does, `darkened` drops it — so the image isn't read.
+            return .zero
         }
         guard let color else { return nil }
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
@@ -113,6 +127,9 @@ enum ArtworkBackgroundStyle: LocalizedStringKey, CaseIterable {
             return DominantColor.background(from: rgb)
         case .prominent:
             return Self.capping(rgb, atBrightness: Self.prominentMaxBrightness)
+        case .plain:
+            // All the way to black, and so all the way to white in light mode.
+            return .zero
         }
     }
 
