@@ -199,6 +199,9 @@ final class PlayerManager: ObservableObject {
     /// — mirrors the old "is there an `AVPlayer` yet" check: after a cold launch, session state
     /// is restored (queue/position) without actually streaming anything until playback resumes.
     private var hasLoadedItem = false
+    /// The queue has played out and is back at its first song, which is shown but not loaded: Play
+    /// loads it (see `finishQueue()`).
+    private var isRewound = false
 
     /// The queue index `engine.preloadForGapless(url:)` was last called for, so the natural
     /// end-of-track callback can tell whether `PlayerEngine`'s `AVQueuePlayer` already performed
@@ -237,6 +240,9 @@ final class PlayerManager: ObservableObject {
     /// see `prepareNextItemLater()`. `nil` when nothing is being held back.
     private var heldBackPreparation: Task<Void, Never>?
     private static let preparationHoldBack: Duration = .seconds(3)
+    /// How long the first song of a queue that has played out is shown before its audio is loaded:
+    /// until the screen has stopped changing songs.
+    private static let rewoundLoadDelay: Duration = .seconds(2)
 
     /// Whether "Keep cached for" is set to "Never" — routes the upcoming/current-track gapless
     /// cache through `EphemeralGaplessCacheService` (a temp file, deleted once its track has left
@@ -597,7 +603,7 @@ final class PlayerManager: ObservableObject {
     /// doesn't — the first play after a launch loads the song first — it isn't, and the button goes
     /// by `isPlaying`.
     func togglePlayPause(showing show: (_ playing: Bool) -> Void) {
-        if isPlaying || hasLoadedItem { show(!isPlaying) }
+        if isPlaying || hasLoadedItem || isRewound { show(!isPlaying) }
         togglePlayPause()
     }
 
@@ -963,6 +969,11 @@ final class PlayerManager: ObservableObject {
         }
         guard currentTrack != nil else { return }
         guard hasLoadedItem else {
+            // The queue played out, with everything already read: no waiting.
+            if isRewound {
+                loadCurrentItem(autoplay: true, startTime: currentTime)
+                return
+            }
             // Lazily restored from a previous session: nothing's been streamed yet, so build the
             // item now and pick up from the restored `currentTime`. First, explicitly wait for
             // both the gapless-cache and downloads indexes to load (each kicked off in init(),
@@ -997,19 +1008,38 @@ final class PlayerManager: ObservableObject {
     }
 
     /// Reached the end of the queue: rewind to the first track and stop, like Apple Music.
+    ///
+    /// The first track is shown at once, and its audio loaded a moment later (`rewoundLoadDelay`),
+    /// or when Play comes first. Loaded here, it put an item into the audio player and lined up the
+    /// next one, as the screen changed songs, and the player's callbacks held up the main thread then.
     private func finishQueue() {
         clearGaplessPreload()
         skipLoadTask?.cancel()
         dropHeldBackPreparation()
-        if queue.isEmpty {
+        nextItemRefreshTask?.cancel()
+        engine.stop()
+        hasLoadedItem = false
+        guard let first = queue.first else {
             currentIndex = nil
-            engine.stop()
-            hasLoadedItem = false
-        } else {
-            currentIndex = 0
-            loadCurrentItem(autoplay: false)
+            persistState()
+            return
         }
+        currentIndex = 0
+        isRewound = true
+        duration = TimeInterval(first.duration ?? 0)
+        currentTime = 0
+        audioFormatInfo = nil
+        isLoadingAudioFormat = false
+        updateArtworkURL()
+        updateNowPlayingInfo()
+        updateNowPlayingPlaybackState()
         persistState()
+        skipLoadTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.rewoundLoadDelay)
+            // Not if a load of any kind has come first: it cancels this one.
+            guard !Task.isCancelled, let self, isRewound else { return }
+            loadCurrentItem(autoplay: false, startTime: currentTime)
+        }
     }
 
     // MARK: - Item loading
@@ -1019,6 +1049,7 @@ final class PlayerManager: ObservableObject {
     /// `cacheThenPlay(...)` instead, since that setting means the engine is never handed a live
     /// network URL at all: everything it plays has to already be a real local file.
     private func loadCurrentItem(autoplay: Bool, startTime: TimeInterval = 0, afterSkip: Bool = false) {
+        isRewound = false
         nextItemRefreshTask?.cancel()
         skipLoadTask?.cancel()
         dropHeldBackPreparation()
