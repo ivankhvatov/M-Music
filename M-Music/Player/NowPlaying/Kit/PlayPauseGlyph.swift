@@ -9,7 +9,7 @@ final class PlayPauseMotion {
     /// Starts the swap to the symbol for a player that is, or isn't, playing, and sends it off to be
     /// drawn before returning: what the tap does next holds up the main thread.
     func show(playing: Bool) {
-        view?.show(playing: playing, animated: true)
+        view?.tapped(playing: playing)
         CATransaction.flush()
     }
 }
@@ -33,7 +33,7 @@ struct PlayPauseGlyph: UIViewRepresentable {
         view.displayScale = context.environment.displayScale
         let color = context.environment.playerButtonForeground.resolve(in: context.environment)
         view.show(UIColor(cgColor: color.cgColor), fading: context.transaction.animation != nil)
-        view.show(playing: isPlaying, animated: context.environment.playerButtonSymbolTransitions)
+        view.declare(playing: isPlaying, animated: context.environment.playerButtonSymbolTransitions)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: PlayPauseGlyphView, context: Context) -> CGSize? {
@@ -57,6 +57,13 @@ final class PlayPauseGlyphView: UIView {
     private var color: UIColor?
     /// Whether the player the symbol is for is playing, and so which symbol shows: pause, if it is.
     private var isPlaying: Bool?
+    /// What SwiftUI last said the player's state is.
+    private var declared: Bool?
+    /// The swap a tap made, and the state it left. Until the player's own change reaches SwiftUI,
+    /// a pass over the button — the end of the press, or the flush that sends the swap off to be
+    /// drawn — still says that state, and would take the symbol back.
+    private var tap: (left: Bool, until: CFTimeInterval)?
+    private static let tapSettling: CFTimeInterval = 1
 
     var displayScale: CGFloat = 0 {
         didSet { if displayScale != oldValue { drawShapes() } }
@@ -108,6 +115,25 @@ final class PlayPauseGlyphView: UIView {
             apply()
         }
         self.color = color
+    }
+
+    /// What SwiftUI says: the symbol follows it, except for the state a tap has just left.
+    func declare(playing: Bool, animated: Bool) {
+        declared = playing
+        if let tap, CACurrentMediaTime() < tap.until, playing == tap.left { return }
+        show(playing: playing, animated: animated)
+    }
+
+    /// A tap's swap, ahead of SwiftUI's. What SwiftUI says wins again once it's had its time to
+    /// catch up, for a tap that changed nothing.
+    func tapped(playing: Bool) {
+        let until = CACurrentMediaTime() + Self.tapSettling
+        tap = (!playing, until)
+        show(playing: playing, animated: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.tapSettling) { [weak self] in
+            guard let self, let declared, let tap, tap.until == until else { return }
+            show(playing: declared, animated: true)
+        }
     }
 
     func show(playing: Bool, animated: Bool) {
