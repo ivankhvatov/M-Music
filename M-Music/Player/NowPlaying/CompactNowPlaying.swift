@@ -65,6 +65,15 @@ struct CompactChrome: View {
                     // Nothing to skip to while a radio station plays.
                     .disabled(player.isRadio)
                     .opacity(player.isRadio ? 0.3 : 1)
+                    // A disabled button lets its taps through to the row's, which expands the
+                    // player: this takes them instead, and does nothing.
+                    .overlay {
+                        if player.isRadio {
+                            Color.clear
+                                .contentShape(.circle)
+                                .onTapGesture {}
+                        }
+                    }
                 }
             }
             .playerButtonStyle(.miniPlayer)
