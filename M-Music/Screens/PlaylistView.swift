@@ -1,10 +1,3 @@
-//
-//  PlaylistView.swift
-//  M-Music
-//
-//  Created by Ivan on 13.09.2026.
-//
-
 import SwiftUI
 import UIKit
 
