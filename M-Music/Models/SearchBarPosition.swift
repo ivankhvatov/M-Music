@@ -5,9 +5,7 @@ import SwiftUI
 enum SearchBarPosition: LocalizedStringKey, CaseIterable {
     /// Under the title, in a normal tab.
     case top = "Top"
-    /// The system's search field, in the tab bar (the Search tab has the search role). Screens
-    /// pushed from there must not switch the window's colour scheme, or they lose their push
-    /// animation — see `View.darkAppearance()`.
+    /// The system's search field, in the tab bar (the Search tab has the search role).
     case bottom = "Bottom"
 
     static let storageKey = "search.barPosition"

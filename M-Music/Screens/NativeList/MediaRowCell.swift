@@ -24,7 +24,8 @@ struct MediaRowContent {
     var subtitle: String?
     /// The artist list's names are in the body style, on as many lines as they need.
     var hasBodyTitle = false
-    var isTitleHighlighted = false
+    /// Gets the playing indicator over its artwork — see `showBadge(_:)`.
+    var isPlaying = false
     var artworkURL: URL?
     var maxPixelSize: Int? = ImageCache.standardMaxPixelSize
     var artworkSide: CGFloat
@@ -75,6 +76,7 @@ final class MediaRowCell: NativeListCell {
         return button
     }()
     private var warming: Task<Void, Never>?
+    private weak var badge: UIView?
     private var isShowingMenu = false
     /// The SwiftUI copy of the artwork that's over it while the row's screen is open.
     private var zoomView: UIView?
@@ -109,7 +111,7 @@ final class MediaRowCell: NativeListCell {
             title.numberOfLines = row.hasBodyTitle ? 0 : 1
         }
         title.text = row.title
-        title.textColor = row.isTitleHighlighted ? .systemRed : .label
+        title.textColor = .label
         subtitle.text = row.subtitle
         subtitle.isHidden = row.subtitle == nil
         // As `dimmedIfUnavailable` and a disabled row of a `List` drew it: the artwork and text
@@ -162,6 +164,15 @@ final class MediaRowCell: NativeListCell {
         }
     }
 
+    /// The view marking what's playing, over the artwork — or none.
+    func showBadge(_ view: UIView?) {
+        if let badge, badge !== view, badge.superview === contentView { badge.removeFromSuperview() }
+        badge = view
+        guard let view else { return }
+        if view.superview !== contentView { contentView.addSubview(view) }
+        setNeedsLayout()
+    }
+
     /// Starts getting ready what the row leads to; the work waits a moment itself, so a row flung
     /// past costs nothing.
     func startWarming() {
@@ -207,6 +218,7 @@ final class MediaRowCell: NativeListCell {
         super.prepareForReuse()
         stopWarming()
         removeZoomSource()
+        showBadge(nil)
         artwork.reset()
         row = nil
     }
@@ -230,7 +242,9 @@ final class MediaRowCell: NativeListCell {
         switch row?.accessory {
         case .disclosure: trailing = Metrics.disclosure
         case .searchChevron: trailing = 2 * Metrics.beforeSearchChevron + chevronWidth + Metrics.side
-        case .menu: trailing = 2 * Metrics.spacing + Metrics.menuSize.width + Metrics.side
+        // The button is wider than its glyph, which leaves the same gap before it as the album
+        // rows have before their chevron.
+        case .menu: trailing = Metrics.menuSize.width + Metrics.side
         case nil: trailing = Metrics.side
         }
         return max(0, width - textLeading - trailing)
@@ -264,6 +278,8 @@ final class MediaRowCell: NativeListCell {
         let side = row.artworkSide
         artwork.frame = CGRect(x: Metrics.side, y: pixel((bounds.height - side) / 2), width: side, height: side)
         zoomView?.frame = artwork.frame
+        // Unless it has moved on to another cell meanwhile.
+        if badge?.superview === contentView { badge?.frame = artwork.frame }
 
         let width = textWidth(in: self.bounds.width)
         let heights = textHeights(in: self.bounds.width)

@@ -560,6 +560,22 @@
         }
       }
     },
+    "Add radio station" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Radiosender hinzufügen"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить радиостанцию"
+          }
+        }
+      }
+    },
     "Add to Favorites" : {
       "localizations" : {
         "de" : {
@@ -684,6 +700,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Альбомы"
+          }
+        }
+      }
+    },
+    "Albums & playlists" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alben & Playlists"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Альбомы и плейлисты"
           }
         }
       }
@@ -892,6 +924,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "По возрастанию"
+          }
+        }
+      }
+    },
+    "Average" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durchschnitt"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Средний"
+          }
+        }
+      }
+    },
+    "Average blends all the artwork's colors. Dominant takes the color that covers most of the artwork and makes it richer. Prominent takes the most common color apart from near-black and near-white. The color is then darkened in Dark Mode and lightened in Light Mode. Plain is black in Dark Mode and white in Light Mode." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durchschnitt mischt alle Farben des Covers. Dominant nimmt die Farbe, die den größten Teil des Covers einnimmt, und macht sie kräftiger. Markant nimmt die häufigste Farbe außer Fast-Schwarz und Fast-Weiß. Die Farbe wird dann im Dunkelmodus abgedunkelt und im Hellmodus aufgehellt. Schlicht ist im Dunkelmodus schwarz und im Hellmodus weiß."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Средний» смешивает все цвета обложки. «Преобладающий» берёт цвет, занимающий большую часть обложки, и делает его насыщеннее. «Заметный» берёт самый частый цвет, кроме почти чёрного и почти белого. Затем в тёмном оформлении цвет затемняется, а в светлом — осветляется. «Обычный» — чёрный в тёмном оформлении и белый в светлом."
+          }
+        }
+      }
+    },
+    "Background color" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hintergrundfarbe"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цвет фона"
           }
         }
       }
@@ -1244,6 +1324,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Не удалось создать плейлист"
+          }
+        }
+      }
+    },
+    "Couldn't create the station" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sender konnte nicht erstellt werden"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось создать радиостанцию"
           }
         }
       }
@@ -1680,6 +1776,22 @@
         }
       }
     },
+    "Dominant" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dominant"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Преобладающий"
+          }
+        }
+      }
+    },
     "Download" : {
       "localizations" : {
         "de" : {
@@ -1884,6 +1996,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Введите адрес вашего сервера Navidrome, например https://music.example.com или http://192.168.1.10:4533"
+          }
+        }
+      }
+    },
+    "Enter the station's stream URL." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib die Stream-URL des Senders ein."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите URL потока радиостанции."
           }
         }
       }
@@ -2144,6 +2272,38 @@
         }
       }
     },
+    "Haptic feedback on skip" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haptisches Feedback beim Überspringen"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тактильный отклик при переключении"
+          }
+        }
+      }
+    },
+    "Haptic feedback on skip is the tap felt when you skip or restart a song. Dragging the progress bar to either end is felt either way." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Haptisches Feedback beim Überspringen“ ist das kurze Vibrieren, wenn du einen Titel überspringst oder neu startest. Das Ziehen des Fortschrittsbalkens an eines seiner Enden bleibt in jedem Fall spürbar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Тактильный отклик при переключении» — это вибрация при пропуске или перезапуске песни. При перетаскивании полосы прогресса в начало или конец отклик остается всегда."
+          }
+        }
+      }
+    },
     "Hello, World!" : {
 
     },
@@ -2175,6 +2335,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Содержимое главной страницы"
+          }
+        }
+      }
+    },
+    "Home page URL (optional)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Homepage-URL (optional)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL сайта (необязательно)"
           }
         }
       }
@@ -2340,7 +2516,14 @@
       }
     },
     "LIVE" : {
-
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ПРЯМОЙ ЭФИР"
+          }
+        }
+      }
     },
     "Live album" : {
       "localizations" : {
@@ -2630,6 +2813,22 @@
         }
       }
     },
+    "New Station %lld" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neuer Sender %lld"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новая радиостанция %lld"
+          }
+        }
+      }
+    },
     "No albums found." : {
       "localizations" : {
         "de" : {
@@ -2905,6 +3104,22 @@
         }
       }
     },
+    "Plain" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schlicht"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обычный"
+          }
+        }
+      }
+    },
     "Play" : {
       "localizations" : {
         "de" : {
@@ -3061,6 +3276,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Приоритет загрузок"
+          }
+        }
+      }
+    },
+    "Prominent" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markant"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Заметный"
           }
         }
       }
@@ -3530,6 +3761,38 @@
         }
       }
     },
+    "Show album" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Album anzeigen"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывать альбом"
+          }
+        }
+      }
+    },
+    "Show album adds the album's title after the artist name in the expanded Now Playing view, separated by a dot." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Album anzeigen“ hängt in der erweiterten Ansicht „Wiedergabe“ den Albumtitel, durch einen Punkt getrennt, an den Künstlernamen an."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Показывать альбом» добавляет название альбома после имени исполнителя на экране проигрывателя через точку."
+          }
+        }
+      }
+    },
     "Show audio info" : {
       "localizations" : {
         "de" : {
@@ -3621,7 +3884,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Информация об источнике, кодеке и битрейте (или глубины кодирования и частоты дискредитации для файлов без потерь) на экране проигрывателя."
+            "value" : "Информация об источнике, кодеке и битрейте (или глубине кодирования и частоте дискретизации для файлов без потерь) на экране проигрывателя."
           }
         }
       }
@@ -3770,6 +4033,22 @@
         }
       }
     },
+    "Station name" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name des Senders"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Название радиостанции"
+          }
+        }
+      }
+    },
     "Stop" : {
       "localizations" : {
         "de" : {
@@ -3830,6 +4109,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Стриминг"
+          }
+        }
+      }
+    },
+    "Stream URL" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stream-URL"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL потока"
           }
         }
       }
@@ -4182,25 +4477,25 @@
               "few" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Обновлено %lld дня назад"
+                  "value" : "Обновлен %lld дня назад"
                 }
               },
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Обновлено %lld дней назад"
+                  "value" : "Обновлен %lld дней назад"
                 }
               },
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Обновлено %lld день назад"
+                  "value" : "Обновлен %lld день назад"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Обновлено %lld дней назад"
+                  "value" : "Обновлен %lld дней назад"
                 }
               }
             }
@@ -4219,7 +4514,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Обновлено сегодня"
+            "value" : "Обновлен сегодня"
           }
         }
       }
@@ -4235,7 +4530,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Обновлено вчера"
+            "value" : "Обновлен вчера"
           }
         }
       }

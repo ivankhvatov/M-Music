@@ -46,10 +46,53 @@ struct NativeListStyle {
     var background = UIColor.systemBackground
     /// What shows below the last row when the list is pulled past its end, if not `background`.
     var backgroundBelow: UIColor?
+    /// A lighter colour centered on the artwork, in the list's scrolling content coordinates.
+    var artworkHalo: NativeListArtworkHalo?
     /// Off, a list shorter than the screen doesn't bounce.
     var bouncesWhenShort = true
     /// Whether the keyboard goes away when the list is dragged.
     var dismissesKeyboard = false
+}
+
+struct NativeListArtworkHalo {
+    let color: UIColor
+    let centerY: CGFloat
+    let radius: CGFloat
+}
+
+/// A transparent radial colour behind the cells. It belongs to the collection view rather than
+/// the hosted header cell, so a large radius can reach the track rows without being clipped.
+private final class NativeListArtworkHaloView: UIView {
+    var color: UIColor = .clear { didSet { setNeedsDisplay() } }
+    var radius: CGFloat = 0 { didSet { setNeedsDisplay() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        contentMode = .redraw
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: NativeListArtworkHaloView, _) in
+            view.setNeedsDisplay()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used from a storyboard") }
+
+    override func draw(_ rect: CGRect) {
+        guard radius > 0, let context = UIGraphicsGetCurrentContext() else { return }
+        let resolved = color.resolvedColor(with: traitCollection)
+        let colors = [resolved.cgColor, resolved.cgColor, resolved.withAlphaComponent(0).cgColor] as CFArray
+        guard let gradient = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.4, 1]
+        ) else { return }
+        let center = CGPoint(x: bounds.midX, y: radius)
+        context.drawRadialGradient(
+            gradient, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius,
+            options: []
+        )
+    }
 }
 
 /// A screen's list, drawn by a `UICollectionView` rather than SwiftUI's `List`.
@@ -117,7 +160,11 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
     private var openedEarly: String?
     /// The list has come all the way onto the screen, and hasn't started to leave it.
     private var isOnScreen = false
+    /// The room at the top that the screen was last given while another was over it.
+    private var coveredRoom: CGFloat = 0
     private lazy var underlay = UIView()
+    private lazy var artworkHalo = NativeListArtworkHaloView()
+    private var artworkHaloCenterY: CGFloat = 0
 
     /// The views marking what's playing, each moved to whichever cell shows it.
     private var badges: [PlayingBadgeKind: UIHostingController<PlayingBadge>] = [:]
@@ -180,20 +227,43 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
+        // The screen's new room, ahead of the list's.
+        if isCovered, view.window != nil { coveredRoom = view.safeAreaInsets.top }
         holdInsetsWhileCovered()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        layoutArtworkHalo()
+        // The list has its new room by now, which it hadn't when the safe area changed.
+        if isHoldingInsets { holdInsetsWhileCovered() }
+    }
+
+    private var isHoldingInsets: Bool { collectionView.contentInsetAdjustmentBehavior == .never }
+
+    private var isCovered: Bool {
+        // The screen the navigation stack holds: this list is somewhere inside it.
+        let screen = sequence(first: self as UIViewController, next: \.parent)
+            .first { $0.parent is UINavigationController }
+        return screen.map { ($0.parent as? UINavigationController)?.topViewController !== $0 } ?? false
     }
 
     /// Keeps the list where it is while another screen opens over it. Part way into that push
     /// UIKit gives this screen the room of its large title again, scrolled away as the title may
     /// be, and the list dropped by that much just as the row's screen began to zoom out of it.
     /// SwiftUI's own lists stay put, so this one holds the insets it had until its screen is on
-    /// top again.
-    private func holdInsetsWhileCovered() {
-        // The screen the navigation stack holds: this list is somewhere inside it.
-        let screen = sequence(first: self as UIViewController, next: \.parent)
-            .first { $0.parent is UINavigationController }
-        let isCovered = screen.map { ($0.parent as? UINavigationController)?.topViewController !== $0 } ?? false
-        guard isCovered != (collectionView.contentInsetAdjustmentBehavior == .never) else { return }
+    /// top again, and no longer has the room it was given while covered.
+    ///
+    /// A screen closed while it's still opening leaves this one on top for a moment with that
+    /// room still. Letting go then moved the list up by the title's height as soon as the room
+    /// changed. `regardless` lets go all the same, for a list that's being dragged.
+    private func holdInsetsWhileCovered(regardless: Bool = false) {
+        let isCovered = isCovered
+        guard isCovered != isHoldingInsets else { return }
+        let room = collectionView.safeAreaInsets.top
+        let hasCoveredRoom = room == coveredRoom && room != collectionView.contentInset.top
+        guard isCovered || !hasCoveredRoom || regardless else { return }
+        if isCovered { coveredRoom = view.safeAreaInsets.top }
         // The scroll view hasn't yet moved its content for the new safe area: this is called first.
         let offset = collectionView.contentOffset
         if isCovered {
@@ -212,8 +282,6 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
     func show(_ list: NativeList<Item>, environment: EnvironmentValues) {
         loadViewIfNeeded()
         self.list = list
-        // For a screen that's dark where the app isn't.
-        collectionView.overrideUserInterfaceStyle = environment.colorScheme == .dark ? .dark : .light
         apply(list.style)
         if list.onRefresh == nil {
             collectionView.refreshControl = nil
@@ -282,6 +350,15 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
         collectionView.backgroundColor = style.background
         collectionView.alwaysBounceVertical = style.bouncesWhenShort
         collectionView.keyboardDismissMode = style.dismissesKeyboard ? .onDrag : .none
+        if let halo = style.artworkHalo {
+            artworkHalo.color = halo.color
+            artworkHalo.radius = halo.radius
+            artworkHaloCenterY = halo.centerY
+            if artworkHalo.superview == nil { collectionView.insertSubview(artworkHalo, at: 0) }
+            layoutArtworkHalo()
+        } else {
+            artworkHalo.removeFromSuperview()
+        }
         guard let below = style.backgroundBelow else {
             underlay.removeFromSuperview()
             contentSizeObservation = nil
@@ -300,6 +377,15 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
                 }
             }
         }
+    }
+
+    private func layoutArtworkHalo() {
+        guard artworkHalo.superview != nil else { return }
+        let radius = artworkHalo.radius
+        artworkHalo.frame = CGRect(
+            x: 0, y: artworkHaloCenterY - radius,
+            width: collectionView.bounds.width, height: 2 * radius
+        )
     }
 
     private func makeRefreshControl() -> UIRefreshControl {
@@ -459,6 +545,7 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
             guard let cell = cell as? MediaRowCell else { return }
             cell.menuElements = menu
             cell.show(content)
+            cell.showBadge(content.isPlaying ? badge(.song(side: content.artworkSide)) : nil)
             // Reloaded while its screen is open: the zoom still has somewhere to come back to.
             if id == zoomed { cell.installZoomSource() }
         case .track(let content):
@@ -578,6 +665,8 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
 
     /// What's loaded behind the scroll waits for it to stop — see `ScrollActivity`.
     override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        // Whatever room a list that's back has been given, a finger moves it within that.
+        if isHoldingInsets { holdInsetsWhileCovered(regardless: true) }
         ScrollState.shared.set(scrolling: true)
     }
 

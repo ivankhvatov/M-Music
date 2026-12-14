@@ -137,7 +137,6 @@ struct EditPlaylistSheet: View {
                 Text(errorMessage ?? "")
             }
         }
-        .preferredColorScheme(.dark)
         .interactiveDismissDisabled(isSaving)
         .task {
             hasUploadedArtwork = (try? await NavidromeNativeAPI.shared.hasUploadedArtwork(playlistId: playlist.id.raw)) ?? false

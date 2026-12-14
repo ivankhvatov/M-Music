@@ -1,10 +1,3 @@
-//
-//  SearchView.swift
-//  M-Music
-//
-//  Created by Ivan on 04.07.2026.
-//
-
 import SwiftUI
 import UIKit
 
@@ -149,7 +142,6 @@ struct SearchView: View {
                 .onChange(of: route) { if route == nil { refreshHistory(after: Self.afterPopDelay) } }
         }
         .environment(\.appTab, AppNavigation.searchTab)
-        .environment(\.keepsSystemColorScheme, searchBarPosition == .bottom)
     }
 
     /// The list is always there, with the empty states drawn over it: swapping it out for them (and

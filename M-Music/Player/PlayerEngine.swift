@@ -338,6 +338,13 @@ final class PlayerEngine: ObservableObject {
     }
 
     func seek(to seconds: TimeInterval, pauseUntilBuffered: Bool = false, completion: (@MainActor @Sendable (Bool) -> Void)? = nil) {
+        // Nothing to seek in, as while a song is skipped past: the place is only noted, for what's
+        // loaded next.
+        guard player.currentItem != nil else {
+            currentTime = seconds
+            completion?(false)
+            return
+        }
         let time = CMTime(seconds: seconds, preferredTimescale: 1000)
         isSeeking = true
         currentTime = seconds
@@ -447,6 +454,28 @@ final class PlayerEngine: ObservableObject {
         gaplessPreloaded = false
         currentTime = 0
         duration = 0
+    }
+
+    /// Lets go of what's loaded, with nothing to take its place just yet: a song is being skipped
+    /// past (see `PlayerManager.loadSkippedToItem`). It still counts as playing — what's loaded
+    /// next is meant to be heard — and nothing is heard from what was let go.
+    func unload() {
+        cancelPendingAdvanceWait()
+        playbackToken = UUID()
+        removeTimeObserver()
+        removeItemFinishedObserver()
+        removeFailureObservation()
+        currentURL = nil
+        hasFailed = false
+        gaplessNextItem = nil
+        gaplessNextURL = nil
+        gaplessPreloaded = false
+        pendingResumeAfterBuffer = false
+        isSeeking = false
+        isActuallyPlaying = false
+        player.pause()
+        player.removeAllItems()
+        isPlaying = true
     }
 
     private func makePlayerItem(url: URL) -> AVPlayerItem {

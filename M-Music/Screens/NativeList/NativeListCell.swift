@@ -7,6 +7,17 @@ class NativeListCell: UICollectionViewListCell {
     /// What `.secondary` is inside a `List` row's button: the text colour, at half strength.
     static let buttonSecondary = UIColor { UIColor.label.resolvedColor(with: $0).withAlphaComponent(0.5) }
 
+    /// What a row's menu button and download mark are drawn in.
+    static let accessory = UIColor.secondaryLabel
+
+    /// A menu button that can't be used: half as strong again.
+    static let accessoryDisabled = UIColor {
+        let color = UIColor.secondaryLabel.resolvedColor(with: $0)
+        return color.withAlphaComponent(color.cgColor.alpha / 2)
+    }
+    
+    static let download = UIColor.tertiaryLabel
+
     /// The row's menu, asked for when it's opened.
     var menuElements: (() -> [UIMenuElement])?
 
@@ -41,11 +52,9 @@ class NativeListCell: UICollectionViewListCell {
         let button = RowMenuButton(type: .custom)
         let dots = UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: pointSize))
         button.setImage(dots, for: .normal)
-        // Offline, for what can't be used: greyed, as a disabled `Menu` is.
-        button.setImage(
-            dots?.withTintColor(.label.withAlphaComponent(0.25), renderingMode: .alwaysOriginal), for: .disabled
-        )
-        button.tintColor = .label
+        // Offline, for what can't be used: dimmer still, as a disabled `Menu` is.
+        button.setImage(dots?.withTintColor(Self.accessoryDisabled, renderingMode: .alwaysOriginal), for: .disabled)
+        button.tintColor = Self.accessory
         button.showsMenuAsPrimaryAction = true
         button.accessibilityLabel = String(localized: "More")
         button.menu = UIMenu(children: [

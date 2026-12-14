@@ -292,6 +292,10 @@ private enum LibraryCacheCategory {
     static let playlistSongs = "playlistSongs"
     static let allSongs = "allSongs"
     static let albumSongs = "albumSongs"
+    static let albumColors = "albumColors"
+    static let playlistColors = "playlistColors"
+    static let albumProminentColors = "albumProminentColors"
+    static let playlistProminentColors = "playlistProminentColors"
 }
 
 /// Thin typed wrappers around `set`/`get` — one pair per browsing screen's list/detail, so call
@@ -404,5 +408,40 @@ extension LibraryCacheDatabase {
 
     nonisolated func cachedAlbumSongs(albumId: String) async -> AlbumWithSongsID3? {
         await get(AlbumWithSongsID3.self, category: LibraryCacheCategory.albumSongs, key: albumId)
+    }
+
+    nonisolated func cacheBackgroundColor(
+        _ color: CachedBackgroundColor, of owner: BackgroundColorOwner, style: ArtworkBackgroundStyle
+    ) async {
+        let entry = Self.colorEntry(of: owner, style: style)
+        await set(color, category: entry.category, key: entry.key)
+    }
+
+    nonisolated func cachedBackgroundColor(
+        of owner: BackgroundColorOwner, style: ArtworkBackgroundStyle
+    ) async -> CachedBackgroundColor? {
+        let entry = Self.colorEntry(of: owner, style: style)
+        return await get(CachedBackgroundColor.self, category: entry.category, key: entry.key)
+    }
+
+    /// Every style's, so that whichever is chosen is worked out again.
+    nonisolated func removeCachedBackgroundColors(of owner: BackgroundColorOwner) async {
+        for style in ArtworkBackgroundStyle.allCases where style.cacheVersion != nil {
+            let entry = Self.colorEntry(of: owner, style: style)
+            await remove(category: entry.category, key: entry.key)
+        }
+    }
+
+    /// Each cached style has a category of its own, so that choosing one keeps the other's colors.
+    private nonisolated static func colorEntry(
+        of owner: BackgroundColorOwner, style: ArtworkBackgroundStyle
+    ) -> (category: String, key: String) {
+        let isProminent = style == .prominent
+        switch owner {
+        case .album(let id):
+            return (isProminent ? LibraryCacheCategory.albumProminentColors : LibraryCacheCategory.albumColors, id)
+        case .playlist(let id):
+            return (isProminent ? LibraryCacheCategory.playlistProminentColors : LibraryCacheCategory.playlistColors, id)
+        }
     }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// What the expanded player shows in place of its big artwork — set by the bottom row's toggles.
 /// Only one at a time: the queue and the lyrics are mutually exclusive.
@@ -54,11 +55,12 @@ struct RegularChrome: View {
     private var isCompact: Bool { panel != .artwork }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: RegularNowPlayingLayout.Const.stackSpacing) {
             grip
             Color.clear
                 .frame(height: RegularNowPlayingLayout.artworkHeight(for: size, compact: isCompact))
-                .padding(.vertical, RegularNowPlayingLayout.artworkVerticalPadding(for: size, compact: isCompact))
+                .padding(.top, RegularNowPlayingLayout.artworkTopPadding(for: size, compact: isCompact))
+                .padding(.bottom, RegularNowPlayingLayout.artworkBottomPadding(for: size, compact: isCompact))
                 .padding(.horizontal, RegularNowPlayingLayout.Const.horizontalPadding)
             lowerRegion
         }
@@ -71,6 +73,8 @@ struct RegularChrome: View {
         }
         // Parks the queue list, and unmounts the lyrics, once they've finished leaving.
         .onChange(of: panel) { scheduleRelease() }
+        // Parked, the list isn't kept up with the player; unparked, it catches up.
+        .onChange(of: parksQueueList, initial: true) { PlayerQueueState.shared.isListShown = !parksQueueList }
         // From the tap: what's shown changes then, though a panel that has to be built first
         // starts to move a moment later.
         .onChange(of: pendingPanel ?? panel) {
@@ -111,9 +115,8 @@ struct RegularChrome: View {
     /// the queue to the lyrics (or back) leaves all that as it is and just swaps what's in the
     /// panel: the one leaving moves down and fades while the one arriving moves up and fades in.
     private var lowerRegion: some View {
-        // The scrubber's gap to the title scales with the space available, hence the reader.
-        GeometryReader { geometry in
-            let spacing = geometry.size.height * 0.04
+        // The reader takes exactly the room left under the artwork, its content pinned to the top.
+        GeometryReader { _ in
             VStack(spacing: 0) {
                 PlayerTrackTitle(
                     isCompact: isCompact,
@@ -121,7 +124,7 @@ struct RegularChrome: View {
                     marqueesActive: marqueesActive,
                     marqueeRestartToken: marqueeRestartToken
                 )
-                .padding(.bottom, isCompact ? -RegularNowPlayingLayout.queueTitleRise : spacing * 2)
+                .padding(.bottom, isCompact ? -RegularNowPlayingLayout.queueTitleRise : RegularNowPlayingLayout.titleBottomPadding(for: size))
                 // Pinned to the top of this frame, which is itself pinned to the title's bottom
                 // edge: the panel is carried up (and back down) rigidly with the title, at exactly
                 // its speed, rising out from behind the scrubber below — whose top edge the clip
@@ -301,8 +304,8 @@ struct RegularChrome: View {
     private var grip: some View {
         Capsule()
             .fill(.white.opacity(0.3))
-            .frame(width: 70, height: 5)
-            .padding(.vertical, 12)
+            .frame(width: 70, height: RegularNowPlayingLayout.Const.gripCapsuleHeight)
+            .padding(.vertical, RegularNowPlayingLayout.Const.gripVerticalPadding)
             .contentShape(.rect)
             .onTapGesture(perform: onCollapse)
     }
@@ -335,14 +338,73 @@ struct RegularArtwork: View {
     /// With the queue or lyrics showing, the artwork shrinks to a small square at the top left —
     /// the same view with different numbers, so the toggle animates as a shrink and move.
     var isCompact = false
+    /// Observed, for the one thing: the player being up and at rest.
+    private let presentation = PlayerPresentation.shared
+    /// The cover last given to Core Animation to show, and what the player stood like — see
+    /// `heldCover`.
+    @State private var handover: Handover?
+
+    /// What can move the cover, or change it, other than play and pause.
+    private struct Standing: Equatable {
+        let isSettled: Bool
+        let isCompact: Bool
+        let artworkURL: URL?
+    }
+
+    private struct Handover {
+        let standing: Standing
+        let cover: UIImage
+    }
+
+    /// What the wait for a handover starts afresh on.
+    private struct Wait: Equatable {
+        let standing: Standing
+        let isPlaying: Bool
+    }
+
+    private var standing: Standing {
+        Standing(isSettled: presentation.isSettledExpanded, isCompact: isCompact, artworkURL: player.artworkURL)
+    }
+
+    /// The cover for Core Animation to show (`PlayingArtwork`): the large one, once the player has
+    /// stood up and still with it for a moment. `nil` otherwise, and SwiftUI draws it — through
+    /// every move of the player's, from the update that starts it.
+    private var heldCover: UIImage? {
+        handover?.standing == standing ? handover?.cover : nil
+    }
+
+    /// Gives the cover to Core Animation once nothing has moved it for a moment: longer than the
+    /// queue's and lyrics' moves, and than a grow or shrink SwiftUI may be in the middle of.
+    private func handOverWhenStill() async {
+        let standing = standing
+        // Handed over already: play and pause are `PlayingArtwork`'s to move.
+        guard handover?.standing != standing, standing.isSettled, !standing.isCompact, let url = standing.artworkURL
+        else { return }
+        func decoded() -> UIImage? {
+            ImageCache.shared.image(for: url, maxPixelSize: ImageCache.nowPlayingMaxPixelSize)
+        }
+        var wasThere = decoded() != nil
+        // A cover still on its way is looked for again, and has been on screen as long when taken.
+        for _ in 0 ..< 20 {
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            let cover = decoded()
+            if wasThere, let cover {
+                handover = Handover(standing: standing, cover: cover)
+                return
+            }
+            wasThere = cover != nil
+        }
+    }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: RegularNowPlayingLayout.Const.stackSpacing) {
             Color.clear
-                .frame(width: 70, height: 5)
-                .padding(.vertical, 12)
+                .frame(width: 70, height: RegularNowPlayingLayout.Const.gripCapsuleHeight)
+                .padding(.vertical, RegularNowPlayingLayout.Const.gripVerticalPadding)
             artwork
-                .padding(.vertical, RegularNowPlayingLayout.artworkVerticalPadding(for: size, compact: isCompact))
+                .padding(.top, RegularNowPlayingLayout.artworkTopPadding(for: size, compact: isCompact))
+                .padding(.bottom, RegularNowPlayingLayout.artworkBottomPadding(for: size, compact: isCompact))
                 .padding(.horizontal, isCompact ? NowPlayingLayout.cardPaddings : RegularNowPlayingLayout.Const.horizontalPadding)
                 .frame(maxWidth: .infinity, alignment: isCompact ? .leading : .center)
             Spacer(minLength: 0)
@@ -352,6 +414,12 @@ struct RegularArtwork: View {
         // The grow or shrink below (not with the small artwork, which doesn't).
         .onChange(of: player.isPlaying) {
             if !isCompact { PlayerPresentation.shared.contentMoves(for: Self.playPauseDuration) }
+        }
+        // Taken back for good at any move: one that ends where it began, as a queue opened and shut
+        // again, isn't to find the cover still handed over, half-way home.
+        .onChange(of: standing) { handover = nil }
+        .task(id: Wait(standing: standing, isPlaying: player.isPlaying)) {
+            await handOverWhenStill()
         }
     }
 
@@ -371,6 +439,7 @@ struct RegularArtwork: View {
         let fullSide = RegularNowPlayingLayout.artworkHeight(for: size, compact: isCompact)
         let shrunkSide = fullSide - RegularNowPlayingLayout.Const.pausedInset * 2
         let softShadow = small || isCompact
+        let held = heldCover
         TrackArtworkView(url: player.artworkURL, cornerRadius: isCompact ? 6 : 10)
             .shadow(color: Color(.sRGBLinear, white: 0, opacity: small ? 0.13 : 0.33), radius: softShadow ? 3 : 8, y: softShadow ? 3 : 10)
             .matchedGeometryEffect(id: PlayerMatchedGeometry.artwork, in: animationNamespace)
@@ -378,13 +447,34 @@ struct RegularArtwork: View {
             // Reserves the full, un-shrunk square regardless of `small`, so the smaller box stays
             // centered with even margins instead of the surrounding VStack reflowing around it.
             .frame(width: fullSide, height: fullSide)
-            .animation(.smooth, value: player.isPlaying)
+            // Out of sight under `PlayingArtwork`, it takes its new size at once.
+            .animation(held == nil ? .smooth : nil, value: player.isPlaying)
+            // Only the swap is instant: a queue or lyrics move starting with it still animates.
+            .animation(nil) { $0.opacity(held == nil ? 1 : 0) }
+            .overlay {
+                if let held {
+                    PlayingArtwork(image: held, isPlaying: player.isPlaying)
+                        .allowsHitTesting(false)
+                        .transition(.identity)
+                }
+            }
     }
 }
 
 enum RegularNowPlayingLayout {
     enum Const {
-        static let horizontalPadding: CGFloat = 25
+        static let horizontalPadding: CGFloat = 20
+        /// See `mediaSpacing(for:)`: what the room above the progress bar is worked out from. Raising
+        /// any of these widens all three gaps, moving the progress bar down and leaving the buttons
+        /// less room.
+        static let artworkMargin: CGFloat = 30
+        static let smallScreenArtworkMargin: CGFloat = 10
+        static let titleGapShare: CGFloat = 0.08
+        static let gripCapsuleHeight: CGFloat = 5
+        /// Above and below the grip's capsule.
+        static let gripVerticalPadding: CGFloat = 12
+        /// Between the grip, the artwork and what's under it, in `RegularChrome` and `RegularArtwork`.
+        static let stackSpacing: CGFloat = 12
         /// How much the artwork shrinks (per side) while paused — see `RegularArtwork.artwork`.
         static let pausedInset: CGFloat = 48
         /// Side of the artwork's small top-left square while the queue is showing.
@@ -396,8 +486,52 @@ enum RegularNowPlayingLayout {
         compact ? Const.queueArtworkSide : size.width - Const.horizontalPadding * 2
     }
 
-    static func artworkVerticalPadding(for size: CGSize, compact: Bool = false) -> CGFloat {
-        compact ? 0 : (size.height < 700 ? 10 : 30)
+    /// The one gap seen three times down the player: from the grip capsule to the artwork, from the
+    /// artwork to the song's title, and from the artist's name (or the audio-info line under it) to
+    /// the progress bar.
+    ///
+    /// It's the average of what the three would be with the artwork given `artworkMargin` above and
+    /// below and the title `titleGapShare` of the room left under it. So it only moves the artwork
+    /// and the title: the three add up to the same, and the progress bar and the buttons under it
+    /// stay where that would have put them, with the same space between them.
+    static func mediaSpacing(for size: CGSize) -> CGFloat {
+        let margin = size.height < 700 ? Const.smallScreenArtworkMargin : Const.artworkMargin
+        let insets = NowPlayingLayout.safeAreaInsets
+        let gripHeight = Const.gripCapsuleHeight + Const.gripVerticalPadding * 2
+        let roomUnderArtwork = size.height - insets.top - insets.bottom - gripHeight
+            - Const.stackSpacing * 2 - artworkHeight(for: size) - margin * 2
+        let gripToArtwork = Const.gripVerticalPadding + Const.stackSpacing + margin
+        let artworkToTitle = margin + Const.stackSpacing + titleCapInset
+        let artistToBar = artistDescent + max(roomUnderArtwork, 0) * Const.titleGapShare + scrubberBarInset
+        return (gripToArtwork + artworkToTitle + artistToBar) / 3
+    }
+
+    /// How far below the top of its frame the title's capitals start.
+    private static var titleCapInset: CGFloat {
+        let font = UIFont.preferred(.title3, weight: .semibold)
+        return font.ascender - font.capHeight
+    }
+
+    /// How far the artist's frame goes on below its baseline.
+    private static var artistDescent: CGFloat {
+        -UIFont.preferred(.body).descender
+    }
+
+    /// The space above the artwork's placeholder that makes the grip-to-artwork gap `mediaSpacing`:
+    /// what the grip leaves under its capsule and the stack's spacing already give part of it.
+    static func artworkTopPadding(for size: CGSize, compact: Bool = false) -> CGFloat {
+        compact ? 0 : mediaSpacing(for: size) - Const.gripVerticalPadding - Const.stackSpacing
+    }
+
+    /// The space below the artwork that puts the top of the title's capitals `mediaSpacing` under it.
+    static func artworkBottomPadding(for size: CGSize, compact: Bool = false) -> CGFloat {
+        compact ? 0 : max(mediaSpacing(for: size) - Const.stackSpacing - titleCapInset, 0)
+    }
+
+    /// The space under the title block that puts the progress bar `mediaSpacing` below the artist's
+    /// baseline (the scrubber's frame starts above its bar).
+    static func titleBottomPadding(for size: CGSize) -> CGFloat {
+        max(mediaSpacing(for: size) - artistDescent - scrubberBarInset, 0)
     }
 
     /// How far right of its normal edge the title/artist start with the queue showing: past the
@@ -410,7 +544,7 @@ enum RegularNowPlayingLayout {
 
     /// How far up the title/artist move with the queue showing: from just below the artwork's row
     /// (the artwork's height plus `RegularChrome`'s 12pt spacing) onto it.
-    static let queueTitleRise = Const.queueArtworkSide + 12
+    static let queueTitleRise = Const.queueArtworkSide + Const.stackSpacing
 }
 
 extension Animation {

@@ -25,8 +25,8 @@ final class PlayerPresentation {
     private(set) var isContentMoving = false
     @ObservationIgnored private var moveEnd: Task<Void, Never>?
 
-    /// Whether what draws on every frame (the scrubber, the lyrics' follower) should: during the
-    /// player's own animations, those frames came on top of the animation's.
+    /// Whether what draws on every frame (the lyrics' follower) should: during the player's own
+    /// animations, those frames came on top of the animation's.
     var drawsEveryFrame: Bool { isSettledExpanded && !isContentMoving }
 
     /// Something inside the expanded player starts to move, and will for `duration`.

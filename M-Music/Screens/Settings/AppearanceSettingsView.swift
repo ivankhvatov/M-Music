@@ -14,6 +14,8 @@ struct AppearanceSettingsView: View {
     @AppStorage("library.playlistsDisplayStyle") private var playlistsDisplayStyleStorage = LibraryDisplayStyle.grid.storageKey
     @AppStorage("library.albumsDisplayStyle") private var albumsDisplayStyleStorage = LibraryDisplayStyle.grid.storageKey
     @AppStorage(AudioInfoDisplaySettings.Keys.isEnabled) private var showAudioInfo = false
+    @AppStorage(ShowAlbumSettings.Keys.isEnabled) private var showAlbum = false
+    @AppStorage(SkipHapticsSettings.Keys.isEnabled) private var skipHaptics = true
     @AppStorage(OfflineModeSettings.Keys.showUnavailableInLists) private var showUnavailableInLists = true
     @AppStorage(OfflineModeSettings.Keys.showUnavailableInAlbums) private var showUnavailableInAlbums = true
     @AppStorage(OfflineModeSettings.Keys.showUnavailableInPlaylists) private var showUnavailableInPlaylists = true
@@ -23,7 +25,15 @@ struct AppearanceSettingsView: View {
     @AppStorage(HomeContentSettings.Keys.randomGenreCount) private var randomGenreCount = 0
     @AppStorage(GenreTranslationSettings.Keys.isEnabled) private var translateGenres = false
     @AppStorage(SearchBarPosition.storageKey) private var searchBarPositionStorage = SearchBarPosition.top.stored
+    @AppStorage(ArtworkBackgroundStyle.storageKey) private var backgroundStyleStorage = ArtworkBackgroundStyle.average.stored
     @State private var isHomeContentExpanded = false
+
+    private var backgroundStyle: Binding<ArtworkBackgroundStyle> {
+        Binding(
+            get: { ArtworkBackgroundStyle(stored: backgroundStyleStorage) },
+            set: { backgroundStyleStorage = $0.stored }
+        )
+    }
 
     private var searchBarPosition: Binding<SearchBarPosition> {
         Binding(
@@ -90,6 +100,18 @@ struct AppearanceSettingsView: View {
                     Text("Separate artist's release types shows an artist's albums, EPs, singles, and other release types as separate rows instead of one grid; artists with only one release type are unaffected. Group release versions collapses multiple versions of the same album (e.g. a Deluxe or Remastered edition) down to just the plain edition, or the one with the shortest version name if there's no plain edition — except when Albums is filtered to Favorite only.")
                 }
                 Section {
+                    Picker("Background color", selection: backgroundStyle) {
+                        ForEach(ArtworkBackgroundStyle.allCases, id: \.self) { style in
+                            Text(style.rawValue).tag(style)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                } header: {
+                    Text("Albums & playlists")
+                } footer: {
+                    Text("Average blends all the artwork's colors. Dominant takes the color that covers most of the artwork and makes it richer. Prominent takes the most common color apart from near-black and near-white. The color is then darkened in Dark Mode and lightened in Light Mode. Plain is black in Dark Mode and white in Light Mode.")
+                }
+                Section {
                     DisclosureGroup("Home page content", isExpanded: $isHomeContentExpanded) {
                         // Edit mode on just these rows shows the drag handles for reordering.
                         ForEach(homeOrder) { kind in
@@ -140,10 +162,16 @@ struct AppearanceSettingsView: View {
                 }
                 Section {
                     Toggle("Show audio info", isOn: $showAudioInfo)
+                    Toggle("Show album", isOn: $showAlbum)
+                    Toggle("Haptic feedback on skip", isOn: $skipHaptics)
                 } header: {
                     Text("Player")
                 } footer: {
-                    Text("Shows the current playback source, codec, and bitrate (or bit depth/sample rate for a lossless codec) below the artist name in the expanded Now Playing view.")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Shows the current playback source, codec, and bitrate (or bit depth/sample rate for a lossless codec) below the artist name in the expanded Now Playing view.")
+                        Text("Show album adds the album's title after the artist name in the expanded Now Playing view, separated by a dot.")
+                        Text("Haptic feedback on skip is the tap felt when you skip or restart a song. Dragging the progress bar to either end is felt either way.")
+                    }
                 }
                 Section {
                     Toggle("Show unavailable in lists", isOn: $showUnavailableInLists)

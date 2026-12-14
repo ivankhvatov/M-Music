@@ -6,6 +6,8 @@ import SwiftUI
 /// `RegularChrome` reserves its layout space accordingly (see `RegularChrome.lowerRegion`).
 struct PlayerTrackTitle: View {
     @ObservedObject private var player = PlayerManager.shared
+    /// The "Show album" setting, which puts the album's title after the artist's name.
+    @AppStorage(ShowAlbumSettings.Keys.isEnabled) private var showsAlbum = false
     var isCompact = false
     /// Width of the screen this sits on, to work out how much room the shrunken text can take.
     var width: CGFloat
@@ -35,7 +37,7 @@ struct PlayerTrackTitle: View {
             )
             .foregroundStyle(.white)
             NowPlayingMarquee(
-                text: player.nowPlayingSubtitle,
+                text: subtitle,
                 font: .preferred(.body),
                 color: UIColor(Color.transparentWhite),
                 isActive: marqueesActive,
@@ -74,6 +76,16 @@ struct PlayerTrackTitle: View {
             CubicKeyframe(0, duration: duration * 0.4)
             CubicKeyframe(1, duration: duration * 0.6)
         }
+    }
+
+    /// The artist's name, and with "Show album" on, the album's title after it, separated by a dot —
+    /// whichever of the two the song has. A radio station has no album.
+    private var subtitle: String {
+        guard showsAlbum, !player.isRadio, let album = player.currentTrack?.album, !album.isEmpty else {
+            return player.nowPlayingSubtitle
+        }
+        let artist = player.nowPlayingSubtitle
+        return artist.isEmpty ? album : "\(artist) · \(album)"
     }
 
     /// How much of the text column's width goes unused once it's scaled down to `queueScale`.

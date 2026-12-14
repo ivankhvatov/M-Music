@@ -21,14 +21,24 @@ struct TimingIndicator: View {
     @State private var isDragging = false
     /// Whether the song is advancing (see `PlayerManager.isAdvancingPublisher`).
     @State private var advancing = false
-    /// Observed, for the one thing: the player being up and at rest. Docked, nothing shows the
-    /// bar; while something in the player moves, the bar holds still.
+    /// Observed for one thing: the player being on screen.
     private let presentation = PlayerPresentation.shared
+    @AppStorage(SkipHapticsSettings.Keys.isEnabled) private var skipHaptics = true
+
+    /// The haptic felt on skipping a song is the bar's own, for reaching an end of its range, as
+    /// the position jumps back to the start. Under the finger it's felt whatever the setting.
+    private var sliderConfig: ElasticSliderConfig {
+        var config = ElasticSliderConfig.playbackProgress
+        config.feedbackWhenUntouched = skipHaptics
+        return config
+    }
 
     private var range: ClosedRange<Double> { 0 ... max(playback.duration, 1) }
 
-    /// Frames are drawn only while there's something to see move.
-    private var drawsFrames: Bool { advancing && presentation.drawsEveryFrame && !isDragging }
+    /// Frames are drawn only while there's something to see move: the song advancing, with the
+    /// player on screen. The player's own animations don't stop them — held until one was over,
+    /// the bar stood still and then jumped to where the song had got to.
+    private var drawsFrames: Bool { advancing && !presentation.accessoryVisible && !isDragging }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / Self.framesPerSecond, paused: !drawsFrames)) { _ in
@@ -47,7 +57,7 @@ struct TimingIndicator: View {
                 }
             )
         }
-        .sliderStyle(.playbackProgress)
+        .sliderStyle(sliderConfig)
         .frame(height: 60)
         .transformEffect(.identity)
         .onReceive(player.isAdvancingPublisher) { advancing = $0 }

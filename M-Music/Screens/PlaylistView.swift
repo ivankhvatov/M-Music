@@ -1,10 +1,3 @@
-//
-//  PlaylistView.swift
-//  M-Music
-//
-//  Created by Ivan on 13.09.2026.
-//
-
 import SwiftUI
 import UIKit
 
@@ -26,17 +19,19 @@ struct PlaylistView: View {
     @State private var isLoadingSongs = true
     @State private var loadError: String?
 
-    @State private var backgroundColor: Color
-    /// Cached `backgroundColor.darkened()` — see `AlbumView.darkenedBackgroundColor`'s identical
-    /// doc comment for why: recomputed only at the two points `backgroundColor` itself changes,
-    /// rather than on every row of every re-render.
-    @State private var darkenedBackgroundColor: Color
+    @AppStorage(ArtworkBackgroundStyle.storageKey) private var backgroundStyle = ArtworkBackgroundStyle.average.stored
+    /// See `AlbumView.background`.
+    @State private var background: ArtworkBackground?
+    /// The artwork the colour comes from, kept to recolour the screen when the setting changes.
+    @State private var artworkImage: UIImage?
 
     /// See `AlbumView.artworkURL`'s doc comment — computed synchronously in `init` for the same
     /// reason: a real URL ready at first render lets an already-cached cover (e.g. from
     /// `PlaylistCardView`, which requests this same URL) appear immediately with no placeholder
     /// flash.
     @State private var artworkURL: URL?
+    /// The cover `artworkURL` asks for.
+    @State private var artworkId: String
     /// Width over height of the artwork that's showing, to size the frame the rounded corners and
     /// outline are drawn on — see `artworkFrameSize`. Square until an image has loaded.
     @State private var artworkAspect: CGFloat = 1
@@ -69,17 +64,12 @@ struct PlaylistView: View {
     /// The song a row's menu opened the "Add to playlist" sheet for.
     @State private var songToAdd: Child?
 
-    /// `init` runs for every `PlaylistView(...)` a list constructs — one per realized row/card,
-    /// on every parent re-render — and `darkened()` goes through `UIColor`'s HSB bridge, so the
-    /// placeholder is computed once here instead of per init.
-    private static let placeholderDarkenedBackground = Color(.systemBackground).darkened()
-
     init(playlist: PlaylistSummary, zoomNamespace: Namespace.ID? = nil) {
         self.playlist = playlist
         self.zoomNamespace = zoomNamespace
-        _backgroundColor = State(initialValue: Color(.systemBackground))
-        _darkenedBackgroundColor = State(initialValue: Self.placeholderDarkenedBackground)
-        _artworkURL = State(initialValue: ArtworkRequest.playlistHeader(playlist.coverArt ?? playlist.id.raw).url)
+        let artworkId = playlist.coverArt ?? playlist.id.raw
+        _artworkId = State(initialValue: artworkId)
+        _artworkURL = State(initialValue: ArtworkRequest.playlistHeader(artworkId).url)
     }
 
     var body: some View {
@@ -91,7 +81,9 @@ struct PlaylistView: View {
                 playlistList
             }
         }
-        .darkAppearance()
+        .onChange(of: backgroundStyle) {
+            if let artworkImage { updateBackground(from: artworkImage) }
+        }
         .onAppResume {
             let songs = visibleSongs
             warm(ListPrefetcher.plan(from: lastSeen.index, count: songs.count), in: songs)
@@ -140,6 +132,20 @@ struct PlaylistView: View {
         }
     }
 
+    private var backgroundColor: UIColor {
+        guard let background else { return .systemBackground }
+        return ArtworkBackgroundStyle(stored: backgroundStyle) == .plain
+            ? background.color : ArtworkBackgroundEffect.darkened(background.color)
+    }
+    private var artworkHalo: NativeListArtworkHalo? {
+        guard let background, ArtworkBackgroundStyle(stored: backgroundStyle) != .plain else { return nil }
+        return NativeListArtworkHalo(
+            color: background.color,
+            centerY: 15 + artworkFrameSize.height / 2,
+            radius: ArtworkBackgroundEffect.lighterAreaRadius
+        )
+    }
+
     /// UIKit's list rather than SwiftUI's — see `NativeList`.
     var playlistList: some View {
         // Once for the whole update: it numbers and filters every song.
@@ -148,8 +154,12 @@ struct PlaylistView: View {
             items: isLoadingSongs || loadError != nil ? [] : songs,
             id: \.instanceID,
             row: { row(for: $0, in: songs) },
-            style: NativeListStyle(background: UIColor(darkenedBackgroundColor), bouncesWhenShort: false),
-            above: [hosted("header", playlistHeader())] + loadingState(),
+            style: NativeListStyle(background: backgroundColor, artworkHalo: artworkHalo, bouncesWhenShort: false),
+            // The first song's row leaves 12 pt above its line: with these 8, the line is as far under
+            // the buttons as an album's.
+            above: [hosted(
+                "header", playlistHeader(), insets: EdgeInsets(top: 15, leading: 16, bottom: 8, trailing: 16)
+            )] + loadingState(),
             below: [hosted(
                 "footer", playlistFooter(), insets: EdgeInsets(top: 2, leading: 16, bottom: 16, trailing: 16)
             )],
@@ -357,15 +367,16 @@ struct PlaylistView: View {
         changedAfterRemoval = nil
         // A newly signed URL is what makes `CachedAsyncImage` reload; its stable cache key was just
         // purged, so this refetches the header artwork from the server.
-        artworkURL = try? client.coverArtURL(
-            forId: fresh.coverArt ?? playlist.coverArt ?? playlist.id.raw, size: ArtworkRequest.coverSize
-        )
+        artworkId = fresh.coverArt ?? playlist.coverArt ?? playlist.id.raw
+        artworkURL = try? client.coverArtURL(forId: artworkId, size: ArtworkRequest.coverSize)
         await DownloadedArtwork.shared.requestSync()
     }
 
     /// Drops the cached images of the playlist's old artwork and of `songs`, so what is shown next
-    /// comes from the server.
+    /// comes from the server — and the background colors taken from the old artwork, so they're
+    /// worked out again from the new.
     private func purgeArtwork(replacedBy fresh: PlaylistSummary, songs: [Child]) async {
+        await LibraryCacheDatabase.shared.removeCachedBackgroundColors(of: .playlist(playlist.id.raw))
         // Ids from both the old and new copy, in case a cover changed server-side.
         var artworkIds: Set<String> = [
             displayedPlaylist.coverArt ?? playlist.id.raw, fresh.coverArt ?? playlist.id.raw,
@@ -400,7 +411,8 @@ struct PlaylistView: View {
         removedSongCount = 0
         removedDuration = 0
         changedAfterRemoval = nil
-        artworkURL = try? client.coverArtURL(forId: changed.coverArt ?? playlist.id.raw, size: ArtworkRequest.coverSize)
+        artworkId = changed.coverArt ?? playlist.id.raw
+        artworkURL = try? client.coverArtURL(forId: artworkId, size: ArtworkRequest.coverSize)
         await loadSongs()
     }
 
@@ -455,12 +467,12 @@ struct PlaylistView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The artwork's own bounds, fitted into a 270pt square: the shorter side shrinks to match its
+    /// The artwork's own bounds, fitted into a 260pt square: the shorter side shrinks to match its
     /// aspect ratio, whichever side that is, so the rounded corners and outline hug the image. A
     /// flexible `.frame(maxWidth:maxHeight:)` only did that for a wide image — handed no height to
     /// fit in, a tall one just overflowed it.
     private var artworkFrameSize: CGSize {
-        let side: CGFloat = 270
+        let side: CGFloat = 260
         return artworkAspect >= 1
             ? CGSize(width: side, height: side / artworkAspect)
             : CGSize(width: side * artworkAspect, height: side)
@@ -471,13 +483,8 @@ struct PlaylistView: View {
         // image straight from ImageCache instead of triggering a second fetch.
         CachedAsyncImage(url: artworkURL, fallbackMaxPixelSize: ImageCache.cardMaxPixelSize, onLoad: { uiImage in
             if uiImage.size.width > 0, uiImage.size.height > 0 { artworkAspect = uiImage.size.width / uiImage.size.height }
-            Task.detached(priority: .userInitiated) {
-                guard let color = uiImage.averageColor() else { return }
-                await MainActor.run {
-                    backgroundColor = color
-                    darkenedBackgroundColor = color.darkened()
-                }
-            }
+            artworkImage = uiImage
+            updateBackground(from: uiImage)
         }) { image in
             image
                 .resizable()
@@ -491,6 +498,19 @@ struct PlaylistView: View {
                 .shadow(color: .black.opacity(0.5), radius: 20)
         }
         .frame(width: artworkFrameSize.width, height: artworkFrameSize.height)
+    }
+
+    /// See `AlbumView.updateBackground(from:)`.
+    private func updateBackground(from image: UIImage) {
+        let style = backgroundStyle
+        let artworkId = artworkId
+        Task {
+            let result = await ArtworkBackgroundStyle(stored: style)
+                .backgroundColor(for: image, of: .playlist(playlist.id.raw), artworkId: artworkId)
+            // A newer artwork or setting has an update of its own on the way.
+            guard let result, image === artworkImage, style == backgroundStyle else { return }
+            background = result
+        }
     }
 
     /// `playlist.changed`, parsed — Navidrome reports it as an ISO 8601 timestamp, with or
@@ -535,6 +555,7 @@ struct PlaylistView: View {
             }
         }
         .font(.caption)
+        .fontWeight(.medium)
         .foregroundColor(.secondary)
     }
 
@@ -544,7 +565,7 @@ struct PlaylistView: View {
             VStack(alignment: .center, spacing: 6) {
                 playlistArtwork()
                 Text(displayedPlaylist.name)
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.system(size: 22, weight: .bold))
                     .multilineTextAlignment(.center)
                     .padding(.top, 15)
                 Text(playlist.owner ?? "Unknown Creator")
@@ -552,9 +573,10 @@ struct PlaylistView: View {
                     .multilineTextAlignment(.center)
                 playlistDetails()
                     .multilineTextAlignment(.center)
+                    .padding(.top, 2)
 
                 actionButtons()
-                    .padding(.top, 16)
+                    .padding(.top, 11)
             }
             Spacer()
         }
@@ -584,10 +606,11 @@ struct PlaylistView: View {
                         .font(.system(size: 16))
                         .fontWeight(.semibold)
                 }
-                .foregroundStyle(darkenedBackgroundColor)
+                .foregroundStyle(Color(uiColor: backgroundColor))
                 .padding(.horizontal, 20)
                 .frame(height: 48)
-                .background(Color.white)
+                // White in dark mode, black in light mode.
+                .background(Color.primary)
                 .clipShape(Capsule())
             }
             .disabled(songs.isEmpty)

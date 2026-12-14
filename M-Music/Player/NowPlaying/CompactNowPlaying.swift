@@ -13,7 +13,8 @@ struct CompactChrome: View {
     var marqueesActive = true
     /// Changing this restarts both marquees from their start position. See `NowPlayingMarquee`.
     var marqueeRestartToken = 0
-    @State private var forwardAnimationTrigger: PlayerButtonTrigger = .one(bouncing: false)
+    @State private var forwardArrows = SkipArrowsMotion()
+    @State private var playPause = PlayPauseMotion()
     @State private var viewWidth: CGFloat = .zero
 
     var body: some View {
@@ -49,20 +50,30 @@ struct CompactChrome: View {
             HStack(spacing: 0) {
                 PlayerButton(
                     label: { playPauseLabel },
-                    onEnded: { player.togglePlayPause() }
+                    onEnded: { player.togglePlayPause(showing: playPause.show(playing:)) }
                 )
-                if !inlinedBottomAccessory, !player.isRadio {
+                if !inlinedBottomAccessory {
                     PlayerButton(
                         label: {
-                            PlayerButtonLabel(type: .forward, size: 26, animationTrigger: forwardAnimationTrigger)
+                            PlayerButtonLabel(type: .forward, size: 26, arrows: forwardArrows)
                         },
                         onEnded: {
+                            forwardArrows.play()
                             player.next()
-                            DispatchQueue.main.async {
-                                forwardAnimationTrigger.toggle(bouncing: true)
-                            }
                         }
                     )
+                    // Nothing to skip to while a radio station plays.
+                    .disabled(player.isRadio)
+                    .opacity(player.isRadio ? 0.3 : 1)
+                    // A disabled button lets its taps through to the row's, which expands the
+                    // player: this takes them instead, and does nothing.
+                    .overlay {
+                        if player.isRadio {
+                            Color.clear
+                                .contentShape(.circle)
+                                .onTapGesture {}
+                        }
+                    }
                 }
             }
             .playerButtonStyle(.miniPlayer)
@@ -113,7 +124,7 @@ struct CompactChrome: View {
         if player.isBuffering {
             ProgressView()
         } else {
-            PlayerButtonLabel(type: player.isPlaying ? .pause : .play, size: 16)
+            PlayerButtonLabel(type: player.isPlaying ? .pause : .play, size: 16, playPause: playPause)
         }
     }
 }
