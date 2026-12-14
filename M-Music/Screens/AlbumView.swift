@@ -154,9 +154,23 @@ struct AlbumView: View {
         }
     }
 
-    private var backgroundColor: UIColor { background?.color ?? .systemBackground }
+    private var backgroundColor: UIColor {
+        guard let background else { return .systemBackground }
+        return ArtworkBackgroundStyle(stored: backgroundStyle) == .plain
+            ? background.color : ArtworkBackgroundEffect.darkened(background.color)
+    }
     private var relatedSectionColor: UIColor {
-        ArtworkBackgroundStyle(stored: backgroundStyle).relatedSectionColor(for: background)
+        let style = ArtworkBackgroundStyle(stored: backgroundStyle)
+        let color = style.relatedSectionColor(for: background)
+        return style == .plain || background == nil ? color : ArtworkBackgroundEffect.darkened(color)
+    }
+    private var artworkHalo: NativeListArtworkHalo? {
+        guard let background, ArtworkBackgroundStyle(stored: backgroundStyle) != .plain else { return nil }
+        return NativeListArtworkHalo(
+            color: background.color,
+            centerY: 16 + artworkFrameSize.height / 2,
+            radius: ArtworkBackgroundEffect.lighterAreaRadius
+        )
     }
 
     /// UIKit's list rather than SwiftUI's views in a scroll view — see `NativeList`.
@@ -170,7 +184,8 @@ struct AlbumView: View {
             row: { row(for: $0, in: songs) },
             style: NativeListStyle(
                 background: backgroundColor,
-                backgroundBelow: hasRelated ? relatedSectionColor : nil
+                backgroundBelow: hasRelated ? relatedSectionColor : nil,
+                artworkHalo: artworkHalo
             ),
             above: [hosted(
                 "header", albumHeader(), insets: EdgeInsets(top: 16, leading: 16, bottom: 20, trailing: 16)

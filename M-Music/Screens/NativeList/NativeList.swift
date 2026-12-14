@@ -46,10 +46,53 @@ struct NativeListStyle {
     var background = UIColor.systemBackground
     /// What shows below the last row when the list is pulled past its end, if not `background`.
     var backgroundBelow: UIColor?
+    /// A lighter colour centered on the artwork, in the list's scrolling content coordinates.
+    var artworkHalo: NativeListArtworkHalo?
     /// Off, a list shorter than the screen doesn't bounce.
     var bouncesWhenShort = true
     /// Whether the keyboard goes away when the list is dragged.
     var dismissesKeyboard = false
+}
+
+struct NativeListArtworkHalo {
+    let color: UIColor
+    let centerY: CGFloat
+    let radius: CGFloat
+}
+
+/// A transparent radial colour behind the cells. It belongs to the collection view rather than
+/// the hosted header cell, so a large radius can reach the track rows without being clipped.
+private final class NativeListArtworkHaloView: UIView {
+    var color: UIColor = .clear { didSet { setNeedsDisplay() } }
+    var radius: CGFloat = 0 { didSet { setNeedsDisplay() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        contentMode = .redraw
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: NativeListArtworkHaloView, _) in
+            view.setNeedsDisplay()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used from a storyboard") }
+
+    override func draw(_ rect: CGRect) {
+        guard radius > 0, let context = UIGraphicsGetCurrentContext() else { return }
+        let resolved = color.resolvedColor(with: traitCollection)
+        let colors = [resolved.cgColor, resolved.cgColor, resolved.withAlphaComponent(0).cgColor] as CFArray
+        guard let gradient = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.4, 1]
+        ) else { return }
+        let center = CGPoint(x: bounds.midX, y: radius)
+        context.drawRadialGradient(
+            gradient, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius,
+            options: []
+        )
+    }
 }
 
 /// A screen's list, drawn by a `UICollectionView` rather than SwiftUI's `List`.
@@ -120,6 +163,8 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
     /// The room at the top that the screen was last given while another was over it.
     private var coveredRoom: CGFloat = 0
     private lazy var underlay = UIView()
+    private lazy var artworkHalo = NativeListArtworkHaloView()
+    private var artworkHaloCenterY: CGFloat = 0
 
     /// The views marking what's playing, each moved to whichever cell shows it.
     private var badges: [PlayingBadgeKind: UIHostingController<PlayingBadge>] = [:]
@@ -189,6 +234,7 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        layoutArtworkHalo()
         // The list has its new room by now, which it hadn't when the safe area changed.
         if isHoldingInsets { holdInsetsWhileCovered() }
     }
@@ -304,6 +350,15 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
         collectionView.backgroundColor = style.background
         collectionView.alwaysBounceVertical = style.bouncesWhenShort
         collectionView.keyboardDismissMode = style.dismissesKeyboard ? .onDrag : .none
+        if let halo = style.artworkHalo {
+            artworkHalo.color = halo.color
+            artworkHalo.radius = halo.radius
+            artworkHaloCenterY = halo.centerY
+            if artworkHalo.superview == nil { collectionView.insertSubview(artworkHalo, at: 0) }
+            layoutArtworkHalo()
+        } else {
+            artworkHalo.removeFromSuperview()
+        }
         guard let below = style.backgroundBelow else {
             underlay.removeFromSuperview()
             contentSizeObservation = nil
@@ -322,6 +377,15 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
                 }
             }
         }
+    }
+
+    private func layoutArtworkHalo() {
+        guard artworkHalo.superview != nil else { return }
+        let radius = artworkHalo.radius
+        artworkHalo.frame = CGRect(
+            x: 0, y: artworkHaloCenterY - radius,
+            width: collectionView.bounds.width, height: 2 * radius
+        )
     }
 
     private func makeRefreshControl() -> UIRefreshControl {

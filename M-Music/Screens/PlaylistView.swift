@@ -132,7 +132,19 @@ struct PlaylistView: View {
         }
     }
 
-    private var backgroundColor: UIColor { background?.color ?? .systemBackground }
+    private var backgroundColor: UIColor {
+        guard let background else { return .systemBackground }
+        return ArtworkBackgroundStyle(stored: backgroundStyle) == .plain
+            ? background.color : ArtworkBackgroundEffect.darkened(background.color)
+    }
+    private var artworkHalo: NativeListArtworkHalo? {
+        guard let background, ArtworkBackgroundStyle(stored: backgroundStyle) != .plain else { return nil }
+        return NativeListArtworkHalo(
+            color: background.color,
+            centerY: 15 + artworkFrameSize.height / 2,
+            radius: ArtworkBackgroundEffect.lighterAreaRadius
+        )
+    }
 
     /// UIKit's list rather than SwiftUI's — see `NativeList`.
     var playlistList: some View {
@@ -142,7 +154,7 @@ struct PlaylistView: View {
             items: isLoadingSongs || loadError != nil ? [] : songs,
             id: \.instanceID,
             row: { row(for: $0, in: songs) },
-            style: NativeListStyle(background: backgroundColor, bouncesWhenShort: false),
+            style: NativeListStyle(background: backgroundColor, artworkHalo: artworkHalo, bouncesWhenShort: false),
             // The first song's row leaves 12 pt above its line: with these 8, the line is as far under
             // the buttons as an album's.
             above: [hosted(
