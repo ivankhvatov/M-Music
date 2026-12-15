@@ -1,10 +1,3 @@
-//
-//  ArtistAlbumsView.swift
-//  M-Music
-//
-//  Created by Ivan on 12.09.2026.
-//
-
 import SwiftUI
 
 enum ArtistAlbumSortField: LocalizedStringKey, CaseIterable {
