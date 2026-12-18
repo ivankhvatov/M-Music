@@ -304,7 +304,7 @@ private struct LyricsScrollView: View {
                 // blurred.
                 distance: browsing ? min(distance, 1) : min(distance, Self.maxStyledDistance),
                 isBlurred: !browsing,
-                scale: LyricsLayout.currentScale
+                scale: browsing ? 1 : LyricsLayout.currentScale
             )
             .equatable()
             // The height it was measured at, so the slot is exactly the size the layout made it.
@@ -312,7 +312,7 @@ private struct LyricsScrollView: View {
             .id(line.id)
             // The extra room is outside the `id`, so that scrolling to the line puts its text at
             // the top, not the gap above it.
-            .padding(.vertical, line.id == layoutIndex ? Self.currentLineExtraSpacing : 0)
+            .padding(.vertical, !browsing && line.id == layoutIndex ? Self.currentLineExtraSpacing : 0)
             .padding(.bottom, LyricsLayout.rowSpacing)
             .padding(.trailing, unusedWidthWhenScaled)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -340,7 +340,7 @@ private struct LyricsScrollView: View {
                 }
             }
             .id(line.id)
-            .padding(.vertical, Self.currentLineExtraSpacing)
+            .padding(.vertical, browsing ? 0 : Self.currentLineExtraSpacing)
             .padding(.bottom, LyricsLayout.rowSpacing)
             .transition(.opacity)
         }

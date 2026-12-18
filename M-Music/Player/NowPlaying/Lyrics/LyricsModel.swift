@@ -66,7 +66,8 @@ final class LyricsModel {
     private(set) var currentIndex = 0
     /// The line whose room the layout makes: the current line's extra space above and below, or a
     /// break's dots. It's the current line, except while the user is browsing, when it stays where
-    /// it was — otherwise every change of line would shift the lines under their finger.
+    /// it was — otherwise every change of line would shift the lines under their finger. The
+    /// extra space itself is hidden while browsing.
     private(set) var layoutIndex = 0
     /// The lines that have rows built — see `LyricsLayout`.
     private(set) var window = LyricsLayout.Window()
