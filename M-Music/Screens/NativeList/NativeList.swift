@@ -63,15 +63,21 @@ struct NativeListArtworkHalo {
 /// A transparent radial colour behind the cells. It belongs to the collection view rather than
 /// the hosted header cell, so a large radius can reach the track rows without being clipped.
 private final class NativeListArtworkHaloView: UIView {
-    var color: UIColor = .clear { didSet { setNeedsDisplay() } }
-    var radius: CGFloat = 0 { didSet { setNeedsDisplay() } }
+    var color: UIColor = .clear {
+        didSet { if !color.isEqual(oldValue) { setNeedsDisplay() } }
+    }
+    var radius: CGFloat = 0 {
+        didSet { if radius != oldValue { setNeedsDisplay() } }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
         isUserInteractionEnabled = false
         backgroundColor = .clear
-        contentMode = .redraw
+        // The gradient is redrawn when its inputs change. Resizing the navigation screen during
+        // a zoom should scale the existing backing image instead of sampling a new gradient.
+        contentMode = .scaleToFill
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: NativeListArtworkHaloView, _) in
             view.setNeedsDisplay()
         }
@@ -306,6 +312,7 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
         }
         let animates = isDeleting && ids.count == self.ids.count - 1 && view.window != nil
         isDeleting = false
+        let oldIDsWereEmpty = self.ids.isEmpty && self.aboveIDs.isEmpty && self.belowIDs.isEmpty
         // Rows that arrive on a screen already showing its views above or below them, or such a
         // view that comes or goes, are added to what's there. Building the list afresh built those
         // views again too, and started their loading over, while the screen was still opening.
@@ -337,8 +344,13 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
         } else {
             dataSource?.applySnapshotUsingReloadData(snapshot)
         }
-        refreshVisibleRows()
-        refreshHostedViews()
+        // The new snapshot configures its cells through the data-source registrations. On the
+        // first display there are no old cells to refresh; doing so here repeats header hosting
+        // and row layout work on the same navigation frame as the zoom's first frame.
+        if !oldIDsWereEmpty {
+            refreshVisibleRows()
+            refreshHostedViews()
+        }
     }
 
     private func reload() {
