@@ -137,12 +137,9 @@ private struct LyricsScrollView: View {
     private static let nonCurrentLineBlur: CGFloat = 1.1
     private static let bottomAdditionalBlur: CGFloat = 5.5
 
-    private struct BlurViewport: Equatable {
-        var top: CGFloat = 0
-        var height: CGFloat = 0
-    }
-
-    @State private var blurViewport = BlurViewport()
+    // Only viewport resizing changes this state. Tracking the scroll offset here would rebuild
+    // the entire lyrics stack on every scrolling frame, even when browsing with the blur off.
+    @State private var viewportHeight: CGFloat = 0
 
     var body: some View {
         let current = min(model.currentIndex, timeline.count - 1)
@@ -151,12 +148,6 @@ private struct LyricsScrollView: View {
         let window = model.window
         let showsGradientBlur: Bool = { if case .lines = kind { return !browsing } else { return false } }()
         let nextLine = timeline.lines[(current + 1)...].first { !$0.isBreak }
-        // Convert the next line's fixed content offset to its position on screen. The current
-        // line's extra top and bottom padding moves all following lines down by 16 points.
-        let blurStart = nextLine.map {
-            layout.offset(of: $0.id) - blurViewport.top
-                + (layoutIndex < $0.id && !browsing ? Self.currentLineExtraSpacing * 2 : 0)
-        } ?? blurViewport.height
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -185,7 +176,7 @@ private struct LyricsScrollView: View {
                                     current: current,
                                     layoutIndex: layoutIndex,
                                     browsing: browsing,
-                                    blurStart: blurStart,
+                                    nextLine: nextLine?.id,
                                     blurEnabled: showsGradientBlur && nextLine != nil
                                 )
                             }
@@ -216,10 +207,10 @@ private struct LyricsScrollView: View {
                     LyricsTopFade(height: Self.topFade)
                 }
             }
-            .onScrollGeometryChange(for: BlurViewport.self) { geometry in
-                BlurViewport(top: geometry.visibleRect.minY, height: geometry.visibleRect.height)
-            } action: { _, viewport in
-                blurViewport = viewport
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.visibleRect.height
+            } action: { _, height in
+                viewportHeight = height
             }
             // Which rows to build follows what's on screen as the user scrolls — once there's a screen
             // to speak of: the view is mounted while its panel is still growing out of nothing.
@@ -331,7 +322,7 @@ private struct LyricsScrollView: View {
         current: Int,
         layoutIndex: Int,
         browsing: Bool,
-        blurStart: CGFloat,
+        nextLine: Int?,
         blurEnabled: Bool
     ) -> some View {
         if !line.isBreak {
@@ -346,6 +337,15 @@ private struct LyricsScrollView: View {
                 scale: browsing ? 1 : LyricsLayout.currentScale
             )
             .equatable()
+            // All following sung rows share the same extra padding above them. Their relative
+            // offsets therefore stay constant as they scroll, including across instrumental breaks.
+            // Filter just the text, before the row's blank padding and full-width hit area.
+            .modifier(LyricsViewportBlur(
+                startY: nextLine.map { layout.offset(of: $0) - layout.offset(of: line.id) } ?? 0,
+                viewportHeight: viewportHeight,
+                maximumRadius: Self.bottomAdditionalBlur,
+                isEnabled: blurEnabled && nextLine.map { line.id >= $0 } == true
+            ))
             // The height it was measured at, so the slot is exactly the size the layout made it.
             .frame(height: layout.textHeights[line.id], alignment: .top)
             .id(line.id)
@@ -355,12 +355,6 @@ private struct LyricsScrollView: View {
             .padding(.bottom, LyricsLayout.rowSpacing)
             .padding(.trailing, unusedWidthWhenScaled)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(LyricsViewportBlur(
-                startY: blurStart,
-                bottomY: blurViewport.height,
-                maximumRadius: Self.bottomAdditionalBlur,
-                isEnabled: blurEnabled
-            ))
             // Tapping a line plays from it. The whole row takes the tap, not just the glyphs; a
             // drag on it still scrolls. The model is told first, so it knows a tap is what moved
             // the position.
@@ -387,12 +381,6 @@ private struct LyricsScrollView: View {
             .id(line.id)
             .padding(.vertical, browsing ? 0 : Self.currentLineExtraSpacing)
             .padding(.bottom, LyricsLayout.rowSpacing)
-            .modifier(LyricsViewportBlur(
-                startY: blurStart,
-                bottomY: blurViewport.height,
-                maximumRadius: Self.bottomAdditionalBlur,
-                isEnabled: blurEnabled
-            ))
             .transition(.opacity)
         }
     }
@@ -402,25 +390,28 @@ private struct LyricsScrollView: View {
     }
 }
 
-/// Each rendered row uses its position in the scroll viewport to share one vertical blur curve.
-/// Applying the shader to the rows keeps SwiftUI's native scroll view out of the filtered layer.
+/// The gradient starts at a fixed offset relative to each following line. Only its bottom endpoint
+/// depends on scrolling; visualEffect updates that directly without changing any SwiftUI state.
 private struct LyricsViewportBlur: ViewModifier {
+    /// Next line's top, in this text view's local coordinates (zero or negative).
     let startY: CGFloat
-    let bottomY: CGFloat
+    let viewportHeight: CGFloat
     let maximumRadius: CGFloat
     let isEnabled: Bool
 
     func body(content: Content) -> some View {
         content.visualEffect { view, geometry in
-            let rowFrame = geometry.frame(in: .named("lyricsViewport"))
+            // Keep the text's identity stable so line emphasis still animates. Disabled rows
+            // need neither a viewport-frame lookup nor a shader render pass.
+            let rowFrame = isEnabled ? geometry.frame(in: .named("lyricsViewport")) : .zero
             return view.layerEffect(
                 ShaderLibrary.lyricsVerticalBlur(
-                    .float(Float(startY - rowFrame.minY)),
-                    .float(Float(bottomY - rowFrame.minY)),
+                    .float(Float(startY)),
+                    .float(Float(viewportHeight - rowFrame.minY)),
                     .float(Float(maximumRadius))
                 ),
                 maxSampleOffset: CGSize(width: maximumRadius, height: maximumRadius),
-                isEnabled: isEnabled && bottomY > 0 && rowFrame.maxY > startY && rowFrame.minY < bottomY
+                isEnabled: isEnabled && viewportHeight > 0 && rowFrame.maxY > 0 && rowFrame.minY < viewportHeight
             )
         }
     }

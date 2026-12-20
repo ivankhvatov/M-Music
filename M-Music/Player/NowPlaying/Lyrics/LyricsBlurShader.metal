@@ -3,8 +3,7 @@
 using namespace metal;
 
 // Blur only the part of the lyrics below the next line, increasing to the bottom of the panel.
-// Sampling the whole rendered scroll view gives a smooth vertical change instead of a different
-// blur amount for each row.
+// Each text layer receives endpoints in its local coordinates, sharing one continuous gradient.
 [[ stitchable ]] half4 lyricsVerticalBlur(
     float2 position,
     SwiftUI::Layer layer,
