@@ -84,6 +84,9 @@ struct ExpandableNowPlaying: View {
                 PlayerPresentation.shared.expandHandler = expandNow
                 PlayerPresentation.shared.collapseHandler = collapse
                 PlayerPresentation.shared.expandHandlerOwner = instanceID
+                // This overlay is normally mounted while the mini player is idle. Set up the
+                // lyrics feed now, rather than doing its one-time work in the expand tap's frame.
+                _ = LyricsConductor.shared
                 guard expanded else { return }
                 expandNow()
             }
@@ -208,6 +211,9 @@ private extension ExpandableNowPlaying {
                             .equatable()
                             .environment(\.playerButtonSymbolTransitions, expanded)
                             .frame(width: UIScreen.size.width, height: UIScreen.size.height)
+                            // The controls have a fixed full-screen layout. Let the outer pill
+                            // reveal that layout as it grows without laying it out again each frame.
+                            .geometryGroup()
                     }
                     .opacity(chromeProgress)
                     .allowsHitTesting(expanded)
@@ -345,9 +351,6 @@ private extension ExpandableNowPlaying {
         // `onChange(of: expanded)` — so the second is a no-op.
         guard !isShapeExpanded else { return }
         marqueeRestartToken &+= 1
-        // Starts following the playback for the lyrics, which also fetches the current song's, so
-        // they're there by the time the lyrics button is pressed.
-        _ = LyricsConductor.shared
         backgroundSaturation = 1
         withAnimation(.playerExpandAnimation) {
             isShapeExpanded = true
