@@ -64,9 +64,9 @@ struct ExpandableNowPlaying: View {
     /// Identifies this mounted copy to `PlayerPresentation.expandHandlerOwner`.
     @State private var instanceID = UUID()
     @State private var colors: [Color] = [.gray]
-    /// Artwork-derived colors may finish during a shape morph. Publish them after it settles so
-    /// changing the Metal gradient does not compete with the expand/collapse frames.
-    @State private var artworkUpdateAfter = Date.distantPast
+    @State private var preparedPaletteURL: URL?
+    @State private var transitionTask: Task<Void, Never>?
+    @State private var transitionGeneration = 0
     @Namespace private var animationNamespace
 
     private static let artworkPublisher = PlayerManager.shared.$artworkURL.removeDuplicates()
@@ -94,6 +94,7 @@ struct ExpandableNowPlaying: View {
                 expandNow()
             }
             .onDisappear {
+                transitionTask?.cancel()
                 guard PlayerPresentation.shared.expandHandlerOwner == instanceID else { return }
                 PlayerPresentation.shared.isSettledExpanded = false
                 PlayerPresentation.shared.expandHandler = nil
@@ -128,6 +129,12 @@ struct ExpandableNowPlaying: View {
             .onReceive(Self.artworkPublisher) { url in
                 guard artworkURL != url else { return }
                 artworkURL = url
+                if expanded && !isShapeExpanded {
+                    transitionTask?.cancel()
+                    transitionTask = nil
+                    transitionGeneration &+= 1
+                    expandNow()
+                }
             }
             .task(id: artworkURL) {
                 await updateColors(for: artworkURL)
@@ -252,11 +259,10 @@ private extension ExpandableNowPlaying {
                 //   never actually changing how the view looks at any point, so there's no opacity
                 //   or scale artifact layered on top of the geometry handoff.
                 if isShapeExpanded {
-                    RegularArtwork(size: size, animationNamespace: animationNamespace, isCompact: panel != .artwork,
-                                   loadDelay: isFullyExpanded ? .zero : .milliseconds(350))
+                    RegularArtwork(size: size, animationNamespace: animationNamespace, isCompact: panel != .artwork)
                         .transition(.scale(scale: 1))
                 } else {
-                    CompactArtwork(animationNamespace: animationNamespace, loadDelay: .milliseconds(350))
+                    CompactArtwork(animationNamespace: animationNamespace)
                         .transition(.scale(scale: 1))
                 }
                 ProgressTracker(progress: progressTrackState)
@@ -328,7 +334,33 @@ private extension ExpandableNowPlaying {
     /// expanded. Self-contained (wraps its own animation) so it works the same regardless of
     /// caller context.
     func collapse() {
-        artworkUpdateAfter = Date().addingTimeInterval(Animation.playerExpandAnimationDuration)
+        if transitionTask != nil && !isShapeExpanded {
+            transitionTask?.cancel()
+            transitionTask = nil
+            transitionGeneration &+= 1
+            expanded = false
+            return
+        }
+        guard transitionTask == nil else { return }
+        let url = artworkURL
+        if needsPreparation(for: url) {
+            transitionGeneration &+= 1
+            let generation = transitionGeneration
+            transitionTask = Task {
+                await prepareVisuals(for: url)
+                // Give SwiftUI a frame to show the prepared cover and palette before the morph.
+                try? await Task.sleep(for: .milliseconds(34))
+                guard transitionGeneration == generation else { return }
+                guard !Task.isCancelled, artworkURL == url, expanded else { transitionTask = nil; return }
+                transitionTask = nil
+                performCollapse()
+            }
+        } else {
+            performCollapse()
+        }
+    }
+
+    func performCollapse() {
         withAnimation(.playerExpandAnimation) {
             expanded = false
             offsetY = 0
@@ -354,8 +386,25 @@ private extension ExpandableNowPlaying {
     func expandNow() {
         // Reached twice for one expand — from the tap (`PlayerPresentation.expand()`) and from
         // `onChange(of: expanded)` — so the second is a no-op.
-        guard !isShapeExpanded else { return }
-        artworkUpdateAfter = Date().addingTimeInterval(Animation.playerExpandAnimationDuration)
+        guard !isShapeExpanded, transitionTask == nil else { return }
+        let url = artworkURL
+        if needsPreparation(for: url) {
+            transitionGeneration &+= 1
+            let generation = transitionGeneration
+            transitionTask = Task {
+                await prepareVisuals(for: url)
+                try? await Task.sleep(for: .milliseconds(34))
+                guard transitionGeneration == generation else { return }
+                guard !Task.isCancelled, artworkURL == url, expanded else { transitionTask = nil; return }
+                transitionTask = nil
+                performExpand()
+            }
+        } else {
+            performExpand()
+        }
+    }
+
+    func performExpand() {
         marqueeRestartToken &+= 1
         backgroundSaturation = 1
         withAnimation(.playerExpandAnimation) {
@@ -406,7 +455,8 @@ private extension ExpandableNowPlaying {
               let uiImage = await ImageCache.shared.load(url, maxPixelSize: ImageCache.colorSamplingMaxPixelSize)
         else {
             guard !Task.isCancelled else { return }
-            await publishColors([.gray])
+            colors = [.gray]
+            preparedPaletteURL = nil
             return
         }
         let palette = await Task.detached(priority: .userInitiated) {
@@ -431,17 +481,22 @@ private extension ExpandableNowPlaying {
             return vivider.scaledToAverageLightness(artworkAverage.perceivedLightness * Const.backdropLightnessRatio)
         }.value
         guard !Task.isCancelled else { return }
-        await publishColors(palette.isEmpty ? [.gray] : palette)
+        guard artworkURL == url else { return }
+        colors = palette.isEmpty ? [.gray] : palette
+        preparedPaletteURL = url
     }
 
-    func publishColors(_ palette: [Color]) async {
-        guard !Task.isCancelled else { return }
-        while Date() < artworkUpdateAfter {
-            try? await Task.sleep(for: .seconds(artworkUpdateAfter.timeIntervalSinceNow))
-            guard !Task.isCancelled else { return }
-        }
-        guard !Task.isCancelled else { return }
-        colors = palette
+    func needsPreparation(for url: URL?) -> Bool {
+        guard let url else { return false }
+        return preparedPaletteURL != url
+            || ImageCache.shared.image(for: url, maxPixelSize: ImageCache.nowPlayingMaxPixelSize) == nil
+    }
+
+    func prepareVisuals(for url: URL?) async {
+        guard let url else { return }
+        async let cover = ImageCache.shared.load(url, maxPixelSize: ImageCache.nowPlayingMaxPixelSize)
+        if preparedPaletteURL != url { await updateColors(for: url) }
+        _ = await cover
     }
 
     enum Const {

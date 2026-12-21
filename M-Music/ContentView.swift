@@ -206,6 +206,9 @@ private struct NowPlayingAccessory: View {
     var body: some View {
         CompactNowPlaying(
             expanded: $presentation.expanded,
+            // The expand request can now wait for a cold cover and palette. Keep the docked
+            // artwork visible until the overlay actually starts its shape animation.
+            hideArtworkOnExpanded: !presentation.accessoryVisible,
             marqueesActive: presentation.accessoryVisible,
             marqueeRestartToken: presentation.accessoryMarqueeRestartToken
         )

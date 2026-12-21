@@ -338,7 +338,6 @@ struct RegularArtwork: View {
     /// With the queue or lyrics showing, the artwork shrinks to a small square at the top left —
     /// the same view with different numbers, so the toggle animates as a shrink and move.
     var isCompact = false
-    var loadDelay: Duration = .zero
     /// Observed, for the one thing: the player being up and at rest.
     private let presentation = PlayerPresentation.shared
     /// The cover last given to Core Animation to show, and what the player stood like — see
@@ -441,7 +440,7 @@ struct RegularArtwork: View {
         let shrunkSide = fullSide - RegularNowPlayingLayout.Const.pausedInset * 2
         let softShadow = small || isCompact
         let held = heldCover
-        TrackArtworkView(url: player.artworkURL, cornerRadius: isCompact ? 6 : 10, loadDelay: loadDelay)
+        TrackArtworkView(url: player.artworkURL, cornerRadius: isCompact ? 6 : 10)
             .shadow(color: Color(.sRGBLinear, white: 0, opacity: small ? 0.13 : 0.33), radius: softShadow ? 3 : 8, y: softShadow ? 3 : 10)
             .matchedGeometryEffect(id: PlayerMatchedGeometry.artwork, in: animationNamespace)
             .frame(width: small ? shrunkSide : fullSide, height: small ? shrunkSide : fullSide)

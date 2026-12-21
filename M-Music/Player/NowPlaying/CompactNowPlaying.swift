@@ -144,7 +144,6 @@ struct CompactArtwork: View {
     /// ("Multiple inserted views ... isSource: true"). Keeping the effect scoped to just the
     /// paired instance avoids that.
     var animationNamespace: Namespace.ID?
-    var loadDelay: Duration = .zero
 
     var body: some View {
         HStack(spacing: 0) {
@@ -158,11 +157,11 @@ struct CompactArtwork: View {
     @ViewBuilder
     private var artwork: some View {
         if let animationNamespace {
-            TrackArtworkView(url: player.artworkURL, cornerRadius: 5, loadDelay: loadDelay)
+            TrackArtworkView(url: player.artworkURL, cornerRadius: 5)
                 .matchedGeometryEffect(id: PlayerMatchedGeometry.artwork, in: animationNamespace)
                 .frame(width: 30, height: 30)
         } else {
-            TrackArtworkView(url: player.artworkURL, cornerRadius: 5, loadDelay: loadDelay)
+            TrackArtworkView(url: player.artworkURL, cornerRadius: 5)
                 .frame(width: 30, height: 30)
         }
     }

@@ -7,9 +7,6 @@ import SwiftUI
 struct TrackArtworkView: View {
     let url: URL?
     var cornerRadius: CGFloat = 8
-    /// A cached smaller tier can be shown at once while an uncached full-size tier waits for the
-    /// Now Playing shape animation to finish. A full-size memory hit still appears immediately.
-    var loadDelay: Duration = .zero
 
     var body: some View {
         // Decoded as wide as the screen, not at the standard capped size — the expanded Now
@@ -20,7 +17,6 @@ struct TrackArtworkView: View {
             url: url,
             maxPixelSize: ImageCache.nowPlayingMaxPixelSize,
             fallbackMaxPixelSize: ImageCache.standardMaxPixelSize,
-            loadDelay: loadDelay
         ) { image in
             image
                 .resizable()
