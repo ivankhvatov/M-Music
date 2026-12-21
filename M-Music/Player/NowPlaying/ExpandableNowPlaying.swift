@@ -64,6 +64,9 @@ struct ExpandableNowPlaying: View {
     /// Identifies this mounted copy to `PlayerPresentation.expandHandlerOwner`.
     @State private var instanceID = UUID()
     @State private var colors: [Color] = [.gray]
+    /// Artwork-derived colors may finish during a shape morph. Publish them after it settles so
+    /// changing the Metal gradient does not compete with the expand/collapse frames.
+    @State private var artworkUpdateAfter = Date.distantPast
     @Namespace private var animationNamespace
 
     private static let artworkPublisher = PlayerManager.shared.$artworkURL.removeDuplicates()
@@ -249,10 +252,11 @@ private extension ExpandableNowPlaying {
                 //   never actually changing how the view looks at any point, so there's no opacity
                 //   or scale artifact layered on top of the geometry handoff.
                 if isShapeExpanded {
-                    RegularArtwork(size: size, animationNamespace: animationNamespace, isCompact: panel != .artwork)
+                    RegularArtwork(size: size, animationNamespace: animationNamespace, isCompact: panel != .artwork,
+                                   loadDelay: isFullyExpanded ? .zero : .milliseconds(350))
                         .transition(.scale(scale: 1))
                 } else {
-                    CompactArtwork(animationNamespace: animationNamespace)
+                    CompactArtwork(animationNamespace: animationNamespace, loadDelay: .milliseconds(350))
                         .transition(.scale(scale: 1))
                 }
                 ProgressTracker(progress: progressTrackState)
@@ -324,6 +328,7 @@ private extension ExpandableNowPlaying {
     /// expanded. Self-contained (wraps its own animation) so it works the same regardless of
     /// caller context.
     func collapse() {
+        artworkUpdateAfter = Date().addingTimeInterval(Animation.playerExpandAnimationDuration)
         withAnimation(.playerExpandAnimation) {
             expanded = false
             offsetY = 0
@@ -350,6 +355,7 @@ private extension ExpandableNowPlaying {
         // Reached twice for one expand — from the tap (`PlayerPresentation.expand()`) and from
         // `onChange(of: expanded)` — so the second is a no-op.
         guard !isShapeExpanded else { return }
+        artworkUpdateAfter = Date().addingTimeInterval(Animation.playerExpandAnimationDuration)
         marqueeRestartToken &+= 1
         backgroundSaturation = 1
         withAnimation(.playerExpandAnimation) {
@@ -399,7 +405,8 @@ private extension ExpandableNowPlaying {
         guard let url,
               let uiImage = await ImageCache.shared.load(url, maxPixelSize: ImageCache.colorSamplingMaxPixelSize)
         else {
-            colors = [.gray]
+            guard !Task.isCancelled else { return }
+            await publishColors([.gray])
             return
         }
         let palette = await Task.detached(priority: .userInitiated) {
@@ -424,7 +431,17 @@ private extension ExpandableNowPlaying {
             return vivider.scaledToAverageLightness(artworkAverage.perceivedLightness * Const.backdropLightnessRatio)
         }.value
         guard !Task.isCancelled else { return }
-        colors = palette.isEmpty ? [.gray] : palette
+        await publishColors(palette.isEmpty ? [.gray] : palette)
+    }
+
+    func publishColors(_ palette: [Color]) async {
+        guard !Task.isCancelled else { return }
+        while Date() < artworkUpdateAfter {
+            try? await Task.sleep(for: .seconds(artworkUpdateAfter.timeIntervalSinceNow))
+            guard !Task.isCancelled else { return }
+        }
+        guard !Task.isCancelled else { return }
+        colors = palette
     }
 
     enum Const {
