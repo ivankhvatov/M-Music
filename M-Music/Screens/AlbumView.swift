@@ -48,9 +48,8 @@ struct AlbumView: View {
     @State private var isStarred: Bool
     @AppStorage(ArtworkBackgroundStyle.storageKey) private var backgroundStyle = ArtworkBackgroundStyle.average.stored
     /// The screen's background, taken from the artwork the way "Background color" is set to (see
-    /// `ArtworkBackgroundStyle`), for both appearances; nil until it's known. Stored rather than
-    /// computed in `body`: it costs real CPU, so `updateBackground(from:)` works it out only when
-    /// the artwork or the setting changes.
+    /// `ArtworkBackgroundStyle`), for both appearances. A warmed colour is read synchronously in
+    /// `init`, so the zoom transition starts with its final background; a cold cover fills it later.
     @State private var background: ArtworkBackground?
     /// The artwork the colours come from, kept to recolour the screen when the setting changes.
     @State private var artworkImage: UIImage?
@@ -92,6 +91,10 @@ struct AlbumView: View {
         self.openedFromArtistID = openedFromArtistID
         _isStarred = State(initialValue: album.isStarred)
         let artworkId = album.coverArt ?? album.id.raw
+        let style = ArtworkBackgroundStyle(stored: UserDefaults.standard.string(forKey: ArtworkBackgroundStyle.storageKey) ?? "")
+        _background = State(initialValue: ArtworkBackgroundMemoryCache.shared.background(
+            of: .album(album.id.raw), style: style, artworkId: artworkId
+        ))
         _artworkId = State(initialValue: artworkId)
         _artworkURL = State(initialValue: ArtworkRequest.albumHeader(artworkId).url)
     }
@@ -607,7 +610,7 @@ struct AlbumView: View {
             let result = await ArtworkBackgroundStyle(stored: style)
                 .backgroundColor(for: image, of: .album(album.id.raw), artworkId: artworkId)
             // A newer artwork or setting has an update of its own on the way.
-            guard let result, image === artworkImage, style == backgroundStyle else { return }
+            guard let result, image === artworkImage, style == backgroundStyle, artworkId == self.artworkId else { return }
             background = result
         }
     }

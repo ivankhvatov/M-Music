@@ -138,10 +138,12 @@ actor LibraryCacheDatabase {
     /// would apply to the new library.
     func clearAll() async {
         Self.decodedCache.removeAllObjects()
+        ArtworkBackgroundMemoryCache.shared.removeAll()
         try? await dbQueue.write { db in
             _ = try CachedEntry.deleteAll(db)
         }
         Self.decodedCache.removeAllObjects()
+        ArtworkBackgroundMemoryCache.shared.removeAll()
         // The tokens record "this list is synced as of scan X" — meaningless once the cached
         // list itself is gone.
         await LibraryRevalidation.shared.reset()
@@ -426,10 +428,12 @@ extension LibraryCacheDatabase {
 
     /// Every style's, so that whichever is chosen is worked out again.
     nonisolated func removeCachedBackgroundColors(of owner: BackgroundColorOwner) async {
+        ArtworkBackgroundMemoryCache.shared.remove(owner)
         for style in ArtworkBackgroundStyle.allCases where style.cacheVersion != nil {
             let entry = Self.colorEntry(of: owner, style: style)
             await remove(category: entry.category, key: entry.key)
         }
+        ArtworkBackgroundMemoryCache.shared.remove(owner)
     }
 
     /// Each cached style has a category of its own, so that choosing one keeps the other's colors.

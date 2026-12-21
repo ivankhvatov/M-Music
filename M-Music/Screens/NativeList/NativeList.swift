@@ -60,8 +60,8 @@ struct NativeListArtworkHalo {
     let radius: CGFloat
 }
 
-/// A transparent radial colour behind the cells. It belongs to the collection view rather than
-/// the hosted header cell, so a large radius can reach the track rows without being clipped.
+/// A transparent radial colour behind the cells. The collection view's `backgroundView` owns it,
+/// so UIKit keeps it below the hosted header and track rows even as cells are inserted or reused.
 private final class NativeListArtworkHaloView: UIView {
     var color: UIColor = .clear {
         didSet { if !color.isEqual(oldValue) { setNeedsDisplay() } }
@@ -170,6 +170,7 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
     private var coveredRoom: CGFloat = 0
     private lazy var underlay = UIView()
     private lazy var artworkHalo = NativeListArtworkHaloView()
+    private var artworkHaloBackground: UIView?
     private var artworkHaloCenterY: CGFloat = 0
 
     /// The views marking what's playing, each moved to whichever cell shows it.
@@ -366,10 +367,15 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
             artworkHalo.color = halo.color
             artworkHalo.radius = halo.radius
             artworkHaloCenterY = halo.centerY
-            if artworkHalo.superview == nil { collectionView.insertSubview(artworkHalo, at: 0) }
+            let backgroundView = makeArtworkHaloBackground()
+            if collectionView.backgroundView !== backgroundView {
+                collectionView.backgroundView = backgroundView
+            }
             layoutArtworkHalo()
         } else {
-            artworkHalo.removeFromSuperview()
+            if let artworkHaloBackground, collectionView.backgroundView === artworkHaloBackground {
+                collectionView.backgroundView = nil
+            }
         }
         guard let below = style.backgroundBelow else {
             underlay.removeFromSuperview()
@@ -391,11 +397,25 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
         }
     }
 
+    private func makeArtworkHaloBackground() -> UIView {
+        if let artworkHaloBackground { return artworkHaloBackground }
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        view.isUserInteractionEnabled = false
+        view.addSubview(artworkHalo)
+        artworkHaloBackground = view
+        return view
+    }
+
     private func layoutArtworkHalo() {
-        guard artworkHalo.superview != nil else { return }
+        guard let artworkHaloBackground, collectionView.backgroundView === artworkHaloBackground else { return }
         let radius = artworkHalo.radius
+        let center = collectionView.convert(
+            CGPoint(x: collectionView.bounds.midX, y: artworkHaloCenterY), to: artworkHaloBackground
+        )
         artworkHalo.frame = CGRect(
-            x: 0, y: artworkHaloCenterY - radius,
+            x: center.x - collectionView.bounds.width / 2, y: center.y - radius,
             width: collectionView.bounds.width, height: 2 * radius
         )
     }
@@ -674,6 +694,10 @@ final class NativeListController<Item: Equatable>: UICollectionViewController {
     }
 
     // MARK: - Scrolling
+
+    override func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        layoutArtworkHalo()
+    }
 
     /// What's loaded behind the scroll waits for it to stop — see `ScrollActivity`.
     override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {

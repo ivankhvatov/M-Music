@@ -71,7 +71,7 @@ struct HomeCarouselView: View, Equatable {
         .disabled(!card.isAvailable)
         // A tiny report to the coordinator, which does the rest off the main actor.
         .onAppear { HomeWarmCoordinator.shared.cardAppeared(source: model.source, index: card.index) }
-        .modifier(PlaylistWarm(card: card))
+        .modifier(DestinationWarm(card: card))
     }
 
     @ViewBuilder
@@ -88,17 +88,19 @@ struct HomeCarouselView: View, Equatable {
     }
 }
 
-/// A playlist card also warms what its own screen will show once it has stayed on screen a moment
-/// (see `ImageWarmer.warmPlaylist`). Only playlist cards pay for the task: it used to be created for
-/// every card on every appearance.
-private struct PlaylistWarm: ViewModifier {
+/// A card warms its destination's artwork and background once it stays on screen a moment.
+private struct DestinationWarm: ViewModifier {
     let card: HomeCard
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if case .playlist(let playlist) = card.content {
-            content.task(id: card.id) {
+            content.task(id: card.artworkURL) {
                 await ImageWarmer.shared.warmPlaylist(id: playlist.id.raw, artworkId: playlist.coverArt ?? playlist.id.raw)
+            }
+        } else if case .album(let album) = card.content {
+            content.task(id: card.artworkURL) {
+                await ImageWarmer.shared.warmAlbum(id: album.id.raw, artworkId: album.coverArt ?? album.id.raw)
             }
         } else {
             content

@@ -63,23 +63,35 @@ enum ArtworkBackgroundStyle: LocalizedStringKey, CaseIterable {
 
     /// `backgroundColor(for:)` for an album's or a playlist's screen. A style with a
     /// `cacheVersion` works its colour out once for each and reads it from the library cache from
-    /// then on, until there is another cover (`artworkId`) or the screen drops the cached colours
+    /// then on. All styles also keep their ready-to-display colour in memory for the first frame,
+    /// until there is another cover (`artworkId`) or the screen drops the cached colours
     /// to fetch the artwork anew ("Refresh", and for a playlist any change read back from the
     /// server). What's cached is the artwork's colour, which both appearances start from.
     func backgroundColor(
         for image: UIImage, of owner: BackgroundColorOwner, artworkId: String
     ) async -> ArtworkBackground? {
-        guard let version = cacheVersion else { return backgroundColor(for: image) }
+        let memory = ArtworkBackgroundMemoryCache.shared
+        let revision = memory.revision()
+        if let ready = memory.background(of: owner, style: self, artworkId: artworkId) { return ready }
+        guard let version = cacheVersion else {
+            let result = backgroundColor(for: image)
+            if let result { memory.store(result, of: owner, style: self, artworkId: artworkId, revision: revision) }
+            return result
+        }
         let cache = LibraryCacheDatabase.shared
         if let cached = await cache.cachedBackgroundColor(of: owner, style: self),
            cached.artworkId == artworkId, cached.version == version {
-            return background(from: cached.rgb)
+            let result = background(from: cached.rgb)
+            memory.store(result, of: owner, style: self, artworkId: artworkId, revision: revision)
+            return result
         }
         guard let rgb = extractedRGB(for: image) else { return nil }
         await cache.cacheBackgroundColor(
             CachedBackgroundColor(artworkId: artworkId, version: version, rgb: rgb), of: owner, style: self
         )
-        return background(from: rgb)
+        let result = background(from: rgb)
+        memory.store(result, of: owner, style: self, artworkId: artworkId, revision: revision)
+        return result
     }
 
     /// What goes behind an album's related albums, given the screen's background (nil until it's
@@ -180,4 +192,74 @@ struct CachedBackgroundColor: Codable, Equatable, Sendable {
     let version: Int
     /// sRGB, 0 to 1.
     let rgb: SIMD3<Float>
+}
+
+/// A tiny, synchronous first-frame cache. The library database keeps Dominant and Prominent
+/// across launches; this keeps the ready-to-display adaptive colour in memory while navigating.
+/// Look-ahead warming fills it before a zoom push, and the screen fills it after a cold load.
+final class ArtworkBackgroundMemoryCache: @unchecked Sendable {
+    static let shared = ArtworkBackgroundMemoryCache()
+
+    private final class Entry {
+        let artworkId: String
+        let version: Int?
+        let background: ArtworkBackground
+
+        init(artworkId: String, version: Int?, background: ArtworkBackground) {
+            self.artworkId = artworkId
+            self.version = version
+            self.background = background
+        }
+    }
+
+    private let entries = NSCache<NSString, Entry>()
+    private let lock = NSLock()
+    private var currentRevision: UInt64 = 0
+
+    func revision() -> UInt64 { lock.withLock { currentRevision } }
+
+    func background(of owner: BackgroundColorOwner, style: ArtworkBackgroundStyle, artworkId: String) -> ArtworkBackground? {
+        if style == .plain {
+            return ArtworkBackground(dark: .zero, light: SIMD3<Float>(repeating: 1))
+        }
+        guard let entry = entries.object(forKey: key(owner, style)),
+              entry.artworkId == artworkId, entry.version == style.cacheVersion else { return nil }
+        return entry.background
+    }
+
+    func store(
+        _ background: ArtworkBackground, of owner: BackgroundColorOwner,
+        style: ArtworkBackgroundStyle, artworkId: String, revision: UInt64
+    ) {
+        lock.withLock {
+            guard currentRevision == revision else { return }
+            entries.setObject(
+                Entry(artworkId: artworkId, version: style.cacheVersion, background: background),
+                forKey: key(owner, style)
+            )
+        }
+    }
+
+    func remove(_ owner: BackgroundColorOwner) {
+        lock.withLock {
+            currentRevision &+= 1
+            for style in ArtworkBackgroundStyle.allCases {
+                entries.removeObject(forKey: key(owner, style))
+            }
+        }
+    }
+
+    func removeAll() {
+        lock.withLock {
+            currentRevision &+= 1
+            entries.removeAllObjects()
+        }
+    }
+
+    private func key(_ owner: BackgroundColorOwner, _ style: ArtworkBackgroundStyle) -> NSString {
+        switch owner {
+        case .album(let id): return "album:\(id):\(style.stored)" as NSString
+        case .playlist(let id): return "playlist:\(id):\(style.stored)" as NSString
+        }
+    }
 }
