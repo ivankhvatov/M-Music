@@ -45,6 +45,10 @@ struct LyricsLayout: Equatable, Sendable {
     /// Where each line's slot starts, and, last, the total.
     private let offsets: [CGFloat]
 
+    func offset(of index: Int) -> CGFloat {
+        offsets[min(max(index, 0), offsets.count - 1)]
+    }
+
     init(timeline: LyricsTimeline, textWidth: CGFloat) {
         let font = UIFont.systemFont(ofSize: Self.fontSize, weight: .bold)
         let heights = timeline.lines.map { line -> CGFloat in
