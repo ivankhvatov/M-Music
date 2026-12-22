@@ -1,10 +1,3 @@
-//
-//  HomeView.swift
-//  M-Music
-//
-//  Created by Ivan on 04.07.2026.
-//
-
 import SwiftUI
 
 /// The albums behind each of the Home carousels, derived from the whole library in one pass.
