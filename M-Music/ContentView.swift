@@ -146,10 +146,14 @@ struct MainView: View {
                 // skipped.
                 switch phase {
                 case .active where didWarmAtLaunch:
+                    // A tap immediately after unlock must get the first frames to itself.
+                    ScrollActivity.shared.pause(for: 1.0)
                     Task {
                         await Self.warmImages()
                         await ArtworkBackfill.shared.request()
                     }
+                case .active:
+                    ScrollActivity.shared.pause(for: 1.0)
                 case .background:
                     Task {
                         await ImageWarmer.shared.cancel()
@@ -206,6 +210,8 @@ private struct NowPlayingAccessory: View {
     var body: some View {
         CompactNowPlaying(
             expanded: $presentation.expanded,
+            // Keep the docked artwork visible until the overlay starts its shape animation.
+            hideArtworkOnExpanded: !presentation.accessoryVisible,
             marqueesActive: presentation.accessoryVisible,
             marqueeRestartToken: presentation.accessoryMarqueeRestartToken
         )

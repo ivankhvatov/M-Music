@@ -28,7 +28,10 @@ final class AppActivity {
         NotificationCenter.default.addObserver(
             forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.foregroundCount &+= 1 }
+            MainActor.assumeIsolated {
+                ScrollActivity.shared.pause(for: 1.0)
+                self?.foregroundCount &+= 1
+            }
         }
     }
 }

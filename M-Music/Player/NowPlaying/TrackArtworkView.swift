@@ -13,7 +13,11 @@ struct TrackArtworkView: View {
         // Playing artwork is the one place a cover is shown large enough (~1050px at 3x) for that
         // cap to be visible. Never at the original's full size: a 3000px cover is 36 MB as a
         // bitmap, and nothing here shows more than the screen's width of it.
-        CachedAsyncImage(url: url, maxPixelSize: ImageCache.nowPlayingMaxPixelSize) { image in
+        CachedAsyncImage(
+            url: url,
+            maxPixelSize: ImageCache.nowPlayingMaxPixelSize,
+            fallbackMaxPixelSize: ImageCache.standardMaxPixelSize,
+        ) { image in
             image
                 .resizable()
                 .aspectRatio(contentMode: .fit)

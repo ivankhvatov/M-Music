@@ -324,6 +324,15 @@ private extension ExpandableNowPlaying {
     /// expanded. Self-contained (wraps its own animation) so it works the same regardless of
     /// caller context.
     func collapse() {
+        if !isShapeExpanded {
+            expanded = false
+            return
+        }
+        performCollapse()
+    }
+
+    func performCollapse() {
+        ScrollActivity.shared.pause(for: 0.5)
         withAnimation(.playerExpandAnimation) {
             expanded = false
             offsetY = 0
@@ -350,6 +359,11 @@ private extension ExpandableNowPlaying {
         // Reached twice for one expand — from the tap (`PlayerPresentation.expand()`) and from
         // `onChange(of: expanded)` — so the second is a no-op.
         guard !isShapeExpanded else { return }
+        performExpand()
+    }
+
+    func performExpand() {
+        ScrollActivity.shared.pause(for: 0.5)
         marqueeRestartToken &+= 1
         backgroundSaturation = 1
         withAnimation(.playerExpandAnimation) {
@@ -399,6 +413,7 @@ private extension ExpandableNowPlaying {
         guard let url,
               let uiImage = await ImageCache.shared.load(url, maxPixelSize: ImageCache.colorSamplingMaxPixelSize)
         else {
+            guard !Task.isCancelled else { return }
             colors = [.gray]
             return
         }
@@ -424,6 +439,7 @@ private extension ExpandableNowPlaying {
             return vivider.scaledToAverageLightness(artworkAverage.perceivedLightness * Const.backdropLightnessRatio)
         }.value
         guard !Task.isCancelled else { return }
+        guard artworkURL == url else { return }
         colors = palette.isEmpty ? [.gray] : palette
     }
 

@@ -339,25 +339,47 @@ actor ImageWarmer {
 
     /// Warms the album screen `artworkId` leads to: its header image.
     func warmAlbum(id: String, artworkId: String) async {
-        await warmOnce("album:\(id)") {
-            await cache.prefetchOriginalData(ArtworkRequest.albumHeader(artworkId).url)
-            await cache.preload(.albumHeader(artworkId))
+        let style = ArtworkBackgroundStyle(stored: defaults.string(forKey: ArtworkBackgroundStyle.storageKey) ?? "")
+        let request = ArtworkRequest.albumHeader(artworkId)
+        await warmOnce("album:\(id):\(artworkId):\(style.stored)") {
+            async let detail = LibraryCacheDatabase.shared.cachedAlbumSongs(albumId: id)
+            // A card's decoded cover may already be on screen; use it before the larger header decode.
+            await warmBackground(for: .albumCard(artworkId), of: .album(id), style: style)
+            await cache.prefetchOriginalData(request.url)
+            await cache.preload(request)
+            await warmBackground(for: request, of: .album(id), style: style)
+            _ = await detail
         }
     }
 
     /// Warms the playlist screen: its header image and the thumbnails of its first songs (read
     /// from the cached playlist, so nothing here waits on the server).
     func warmPlaylist(id: String, artworkId: String) async {
-        await warmOnce("playlist:\(id)") {
-            await cache.prefetchOriginalData(ArtworkRequest.playlistHeader(artworkId).url)
-            await cache.preload(.playlistHeader(artworkId))
-            guard let songs = await LibraryCacheDatabase.shared.cachedPlaylistSongs(playlistId: id) else { return }
+        let style = ArtworkBackgroundStyle(stored: defaults.string(forKey: ArtworkBackgroundStyle.storageKey) ?? "")
+        let request = ArtworkRequest.playlistHeader(artworkId)
+        await warmOnce("playlist:\(id):\(artworkId):\(style.stored)") {
+            async let detail = LibraryCacheDatabase.shared.cachedPlaylistSongs(playlistId: id)
+            await warmBackground(for: .playlistCard(artworkId), of: .playlist(id), style: style)
+            await cache.prefetchOriginalData(request.url)
+            await cache.preload(request)
+            await warmBackground(for: request, of: .playlist(id), style: style)
+            guard let songs = await detail else { return }
             let scale = await scaleProvider()
             for song in songs.prefix(Self.destinationItemLimit) {
                 guard !Task.isCancelled else { return }
                 await cache.preload(.songRow(ListArtwork.shared.artworkId(for: song), scale: scale))
             }
         }
+    }
+
+    /// The cover is already decoded by the look-ahead above. Prepare its colour off the opening
+    /// animation too, then the destination can read that colour synchronously in its initializer.
+    private func warmBackground(for request: ArtworkRequest, of owner: BackgroundColorOwner, style: ArtworkBackgroundStyle) async {
+        guard !Task.isCancelled, let url = request.url else { return }
+        let image = cache.image(for: url, maxPixelSize: request.maxPixelSize)
+            ?? cache.image(for: url, maxPixelSize: ImageCache.cardMaxPixelSize)
+        guard let image else { return }
+        _ = await style.backgroundColor(for: image, of: owner, artworkId: request.id)
     }
 
     /// Warms the artist screen: its header picture and the cards of its first albums (from the

@@ -38,7 +38,7 @@ struct PlaylistCardView: View {
         )
         // Warms what the playlist's own screen will show (header, first songs' thumbnails) once
         // the card has stayed on screen a moment — see `ImageWarmer`.
-        .task(id: playlist.id) {
+        .task(id: playlist.coverArt ?? playlist.id.raw) {
             await ImageWarmer.shared.warmPlaylist(id: playlist.id.raw, artworkId: playlist.coverArt ?? playlist.id.raw)
         }
         // The same card is kept for a playlist whose artwork changed (its identity is the id), and

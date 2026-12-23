@@ -90,6 +90,10 @@ actor ArtworkBackfill {
     }
 
     private func run() async {
+        // Building the library-wide thumbnail list can itself consume a core. On resume, wait
+        // before that scan too, not only before the download batches below.
+        await ScrollActivity.shared.waitUntilIdle()
+        guard !Task.isCancelled else { return }
         let wanted = await thumbnails()
         var missing = wanted.filter { !failed.contains($0) && !cache.isSaved($0) }[...]
         var failuresInARow = 0

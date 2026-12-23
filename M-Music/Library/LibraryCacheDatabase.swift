@@ -109,9 +109,9 @@ actor LibraryCacheDatabase {
         try? await dbQueue.write { db in
             try entry.save(db)
         }
-        // Again after the write: a read that started before it could have re-filled the cache
-        // with the old value in between.
-        Self.decodedCache.removeObject(forKey: Self.cacheKey(category: category, key: key))
+        // Keep the new decoded value ready for a destination's first frame. A read that started
+        // before the write may have put the old value back while SQLite was working.
+        Self.decodedCache.setObject(DecodedEntry(value), forKey: Self.cacheKey(category: category, key: key), cost: data.count * 3)
     }
 
     nonisolated func remove(category: String, key: String) async {
@@ -134,14 +134,21 @@ actor LibraryCacheDatabase {
         return decoded
     }
 
+    /// Only an already-decoded value: safe to use while constructing a destination's first frame.
+    nonisolated func decoded<T>(_ type: T.Type, category: String, key: String) -> T? {
+        Self.decodedCache.object(forKey: Self.cacheKey(category: category, key: key))?.value as? T
+    }
+
     /// Drops every cached entry — e.g. when switching to a different server, where none of this
     /// would apply to the new library.
     func clearAll() async {
         Self.decodedCache.removeAllObjects()
+        ArtworkBackgroundMemoryCache.shared.removeAll()
         try? await dbQueue.write { db in
             _ = try CachedEntry.deleteAll(db)
         }
         Self.decodedCache.removeAllObjects()
+        ArtworkBackgroundMemoryCache.shared.removeAll()
         // The tokens record "this list is synced as of scan X" — meaningless once the cached
         // list itself is gone.
         await LibraryRevalidation.shared.reset()
@@ -369,6 +376,9 @@ extension LibraryCacheDatabase {
     nonisolated func cachedPlaylistSongs(playlistId: String) async -> [Child]? {
         await get([Child].self, category: LibraryCacheCategory.playlistSongs, key: playlistId)
     }
+    nonisolated func decodedPlaylistSongs(playlistId: String) -> [Child]? {
+        decoded([Child].self, category: LibraryCacheCategory.playlistSongs, key: playlistId)
+    }
 
     nonisolated func cacheAllSongs(_ songs: [Child]) async {
         await set(songs, category: LibraryCacheCategory.allSongs, key: Self.wholeCatalogKey)
@@ -410,6 +420,10 @@ extension LibraryCacheDatabase {
         await get(AlbumWithSongsID3.self, category: LibraryCacheCategory.albumSongs, key: albumId)
     }
 
+    nonisolated func decodedAlbumSongs(albumId: String) -> AlbumWithSongsID3? {
+        decoded(AlbumWithSongsID3.self, category: LibraryCacheCategory.albumSongs, key: albumId)
+    }
+
     nonisolated func cacheBackgroundColor(
         _ color: CachedBackgroundColor, of owner: BackgroundColorOwner, style: ArtworkBackgroundStyle
     ) async {
@@ -426,10 +440,12 @@ extension LibraryCacheDatabase {
 
     /// Every style's, so that whichever is chosen is worked out again.
     nonisolated func removeCachedBackgroundColors(of owner: BackgroundColorOwner) async {
+        ArtworkBackgroundMemoryCache.shared.remove(owner)
         for style in ArtworkBackgroundStyle.allCases where style.cacheVersion != nil {
             let entry = Self.colorEntry(of: owner, style: style)
             await remove(category: entry.category, key: entry.key)
         }
+        ArtworkBackgroundMemoryCache.shared.remove(owner)
     }
 
     /// Each cached style has a category of its own, so that choosing one keeps the other's colors.

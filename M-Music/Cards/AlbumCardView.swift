@@ -40,6 +40,9 @@ struct AlbumCardView: View {
             isAvailable: isAvailable,
             zoomNamespace: zoomNamespace
         )
+        .task(id: album.coverArt ?? album.id.raw) {
+            await ImageWarmer.shared.warmAlbum(id: album.id.raw, artworkId: album.coverArt ?? album.id.raw)
+        }
     }
 
     /// Nothing is ever "unavailable" while online (everything can still stream) — only offline

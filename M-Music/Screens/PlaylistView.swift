@@ -67,7 +67,15 @@ struct PlaylistView: View {
     init(playlist: PlaylistSummary, zoomNamespace: Namespace.ID? = nil) {
         self.playlist = playlist
         self.zoomNamespace = zoomNamespace
+        if let cached = LibraryCacheDatabase.shared.decodedPlaylistSongs(playlistId: playlist.id.raw), !cached.isEmpty {
+            _songs = State(initialValue: cached)
+            _isLoadingSongs = State(initialValue: false)
+        }
         let artworkId = playlist.coverArt ?? playlist.id.raw
+        let style = ArtworkBackgroundStyle(stored: UserDefaults.standard.string(forKey: ArtworkBackgroundStyle.storageKey) ?? "")
+        _background = State(initialValue: ArtworkBackgroundMemoryCache.shared.background(
+            of: .playlist(playlist.id.raw), style: style, artworkId: artworkId
+        ))
         _artworkId = State(initialValue: artworkId)
         _artworkURL = State(initialValue: ArtworkRequest.playlistHeader(artworkId).url)
     }
@@ -88,6 +96,7 @@ struct PlaylistView: View {
             let songs = visibleSongs
             warm(ListPrefetcher.plan(from: lastSeen.index, count: songs.count), in: songs)
         }
+        .onAppear { ScrollActivity.shared.pause(for: 0.6) }
         .addToPlaylistSheet(for: $songToAdd)
         .sheet(isPresented: $showingAddToPlaylist) {
             AddAlbumToPlaylistSheet(songs: songs) { songsToAdd, target in
@@ -508,7 +517,7 @@ struct PlaylistView: View {
             let result = await ArtworkBackgroundStyle(stored: style)
                 .backgroundColor(for: image, of: .playlist(playlist.id.raw), artworkId: artworkId)
             // A newer artwork or setting has an update of its own on the way.
-            guard let result, image === artworkImage, style == backgroundStyle else { return }
+            guard let result, image === artworkImage, style == backgroundStyle, artworkId == self.artworkId else { return }
             background = result
         }
     }
