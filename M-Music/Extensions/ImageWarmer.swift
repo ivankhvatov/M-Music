@@ -342,11 +342,13 @@ actor ImageWarmer {
         let style = ArtworkBackgroundStyle(stored: defaults.string(forKey: ArtworkBackgroundStyle.storageKey) ?? "")
         let request = ArtworkRequest.albumHeader(artworkId)
         await warmOnce("album:\(id):\(artworkId):\(style.stored)") {
+            async let detail = LibraryCacheDatabase.shared.cachedAlbumSongs(albumId: id)
             // A card's decoded cover may already be on screen; use it before the larger header decode.
             await warmBackground(for: .albumCard(artworkId), of: .album(id), style: style)
             await cache.prefetchOriginalData(request.url)
             await cache.preload(request)
             await warmBackground(for: request, of: .album(id), style: style)
+            _ = await detail
         }
     }
 
@@ -356,11 +358,12 @@ actor ImageWarmer {
         let style = ArtworkBackgroundStyle(stored: defaults.string(forKey: ArtworkBackgroundStyle.storageKey) ?? "")
         let request = ArtworkRequest.playlistHeader(artworkId)
         await warmOnce("playlist:\(id):\(artworkId):\(style.stored)") {
+            async let detail = LibraryCacheDatabase.shared.cachedPlaylistSongs(playlistId: id)
             await warmBackground(for: .playlistCard(artworkId), of: .playlist(id), style: style)
             await cache.prefetchOriginalData(request.url)
             await cache.preload(request)
             await warmBackground(for: request, of: .playlist(id), style: style)
-            guard let songs = await LibraryCacheDatabase.shared.cachedPlaylistSongs(playlistId: id) else { return }
+            guard let songs = await detail else { return }
             let scale = await scaleProvider()
             for song in songs.prefix(Self.destinationItemLimit) {
                 guard !Task.isCancelled else { return }

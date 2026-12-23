@@ -67,6 +67,10 @@ struct PlaylistView: View {
     init(playlist: PlaylistSummary, zoomNamespace: Namespace.ID? = nil) {
         self.playlist = playlist
         self.zoomNamespace = zoomNamespace
+        if let cached = LibraryCacheDatabase.shared.decodedPlaylistSongs(playlistId: playlist.id.raw), !cached.isEmpty {
+            _songs = State(initialValue: cached)
+            _isLoadingSongs = State(initialValue: false)
+        }
         let artworkId = playlist.coverArt ?? playlist.id.raw
         let style = ArtworkBackgroundStyle(stored: UserDefaults.standard.string(forKey: ArtworkBackgroundStyle.storageKey) ?? "")
         _background = State(initialValue: ArtworkBackgroundMemoryCache.shared.background(
@@ -92,6 +96,7 @@ struct PlaylistView: View {
             let songs = visibleSongs
             warm(ListPrefetcher.plan(from: lastSeen.index, count: songs.count), in: songs)
         }
+        .onAppear { ScrollActivity.shared.pause(for: 0.6) }
         .addToPlaylistSheet(for: $songToAdd)
         .sheet(isPresented: $showingAddToPlaylist) {
             AddAlbumToPlaylistSheet(songs: songs) { songsToAdd, target in

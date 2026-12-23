@@ -14,6 +14,13 @@ final class ScrollActivity: @unchecked Sendable {
     private let lock = NSLock()
     private var scrolling = false
     private var endedAt = Date.distantPast
+    /// Foreground entry and navigation/player morphs need the same quiet CPU window as scrolling.
+    /// Visible artwork never waits on this; only speculative cache work calls `waitUntilIdle()`.
+    private var pausedUntil = Date.distantPast
+
+    func pause(for duration: TimeInterval, at now: Date = Date()) {
+        lock.withLock { pausedUntil = max(pausedUntil, now.addingTimeInterval(duration)) }
+    }
 
     /// A scroll view started or stopped moving.
     func set(scrolling isScrolling: Bool, at now: Date = Date()) {
@@ -25,7 +32,18 @@ final class ScrollActivity: @unchecked Sendable {
 
     /// Whether background work should hold off.
     func isBusy(at now: Date = Date()) -> Bool {
-        lock.withLock { scrolling || now.timeIntervalSince(endedAt) < Self.settleDelay }
+        lock.withLock { scrolling || now.timeIntervalSince(endedAt) < Self.settleDelay || now < pausedUntil }
+    }
+
+    func isPaused(at now: Date = Date()) -> Bool {
+        lock.withLock { now < pausedUntil }
+    }
+
+    /// Look-ahead for a moving list may run while scrolling, but never through a screen morph.
+    func waitUntilTransitionIdle() async {
+        while isPaused(), !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     /// Returns once nothing is scrolling (or the task is cancelled).

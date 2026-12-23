@@ -109,9 +109,9 @@ actor LibraryCacheDatabase {
         try? await dbQueue.write { db in
             try entry.save(db)
         }
-        // Again after the write: a read that started before it could have re-filled the cache
-        // with the old value in between.
-        Self.decodedCache.removeObject(forKey: Self.cacheKey(category: category, key: key))
+        // Keep the new decoded value ready for a destination's first frame. A read that started
+        // before the write may have put the old value back while SQLite was working.
+        Self.decodedCache.setObject(DecodedEntry(value), forKey: Self.cacheKey(category: category, key: key), cost: data.count * 3)
     }
 
     nonisolated func remove(category: String, key: String) async {
@@ -132,6 +132,11 @@ actor LibraryCacheDatabase {
         guard let decoded = try? JSONDecoder().decode(T.self, from: data) else { return nil }
         Self.decodedCache.setObject(DecodedEntry(decoded), forKey: cacheKey, cost: data.count * 3)
         return decoded
+    }
+
+    /// Only an already-decoded value: safe to use while constructing a destination's first frame.
+    nonisolated func decoded<T>(_ type: T.Type, category: String, key: String) -> T? {
+        Self.decodedCache.object(forKey: Self.cacheKey(category: category, key: key))?.value as? T
     }
 
     /// Drops every cached entry — e.g. when switching to a different server, where none of this
@@ -371,6 +376,9 @@ extension LibraryCacheDatabase {
     nonisolated func cachedPlaylistSongs(playlistId: String) async -> [Child]? {
         await get([Child].self, category: LibraryCacheCategory.playlistSongs, key: playlistId)
     }
+    nonisolated func decodedPlaylistSongs(playlistId: String) -> [Child]? {
+        decoded([Child].self, category: LibraryCacheCategory.playlistSongs, key: playlistId)
+    }
 
     nonisolated func cacheAllSongs(_ songs: [Child]) async {
         await set(songs, category: LibraryCacheCategory.allSongs, key: Self.wholeCatalogKey)
@@ -410,6 +418,10 @@ extension LibraryCacheDatabase {
 
     nonisolated func cachedAlbumSongs(albumId: String) async -> AlbumWithSongsID3? {
         await get(AlbumWithSongsID3.self, category: LibraryCacheCategory.albumSongs, key: albumId)
+    }
+
+    nonisolated func decodedAlbumSongs(albumId: String) -> AlbumWithSongsID3? {
+        decoded(AlbumWithSongsID3.self, category: LibraryCacheCategory.albumSongs, key: albumId)
     }
 
     nonisolated func cacheBackgroundColor(

@@ -372,12 +372,33 @@ final class ImageCache: @unchecked Sendable {
         // long as the decode took (see below). Cards that are showing, or are about to, skip the
         // lane and the rest.
         let isBackground = priority == .background
+        // After unlock, remembered covers and destination look-ahead can otherwise decode at
+        // the same time as the first navigation or player morph. On-screen loads skip this wait.
+        switch priority {
+        case .interactive: break
+        case .prefetch: await ScrollActivity.shared.waitUntilTransitionIdle()
+        case .list, .background: await ScrollActivity.shared.waitUntilIdle()
+        }
         if isBackground {
-            // Nobody is waiting for this one: hold off while the user scrolls.
-            await ScrollActivity.shared.waitUntilIdle()
             await backgroundLane.acquire()
         }
-        await decodeGate.acquire(priority: priority == .interactive ? .high : .low)
+        // A transition can begin while this request is queued behind another decode. Recheck
+        // after acquiring the slot so the queued warm-up does not enter the new animation.
+        while true {
+            await decodeGate.acquire(priority: priority == .interactive ? .high : .low)
+            let shouldYield = switch priority {
+            case .interactive: false
+            case .prefetch: ScrollActivity.shared.isPaused()
+            case .list, .background: ScrollActivity.shared.isBusy()
+            }
+            guard shouldYield, !Task.isCancelled else { break }
+            await decodeGate.release()
+            switch priority {
+            case .interactive: break
+            case .prefetch: await ScrollActivity.shared.waitUntilTransitionIdle()
+            case .list, .background: await ScrollActivity.shared.waitUntilIdle()
+            }
+        }
         // Cancelled while waiting its turn (nobody wants this image any more), or already decoded
         // by the other class of load meanwhile: give the slots straight back, with no decode and
         // no cooldown.

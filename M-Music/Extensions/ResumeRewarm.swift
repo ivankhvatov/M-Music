@@ -21,10 +21,18 @@ extension View {
 private struct AppResume: ViewModifier {
     let action: () -> Void
     @Environment(\.scenePhase) private var scenePhase
+    @State private var resumeTask: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         content.onChange(of: scenePhase) { _, phase in
-            if phase == .active { action() }
+            resumeTask?.cancel()
+            guard phase == .active else { return }
+            ScrollActivity.shared.pause(for: 1.0)
+            resumeTask = Task {
+                await ScrollActivity.shared.waitUntilIdle()
+                guard !Task.isCancelled else { return }
+                action()
+            }
         }
     }
 }

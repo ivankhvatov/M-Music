@@ -89,6 +89,12 @@ struct AlbumView: View {
         self.album = album
         self.zoomNamespace = zoomNamespace
         self.openedFromArtistID = openedFromArtistID
+        if let detail = LibraryCacheDatabase.shared.decodedAlbumSongs(albumId: album.id.raw) {
+            _currentAlbumDetail = State(initialValue: detail)
+            _songs = State(initialValue: detail.song ?? [])
+            _albumCodec = State(initialValue: detail.codec)
+            _isLoadingSongs = State(initialValue: false)
+        }
         _isStarred = State(initialValue: album.isStarred)
         let artworkId = album.coverArt ?? album.id.raw
         let style = ArtworkBackgroundStyle(stored: UserDefaults.standard.string(forKey: ArtworkBackgroundStyle.storageKey) ?? "")
@@ -114,7 +120,10 @@ struct AlbumView: View {
             if let artworkImage { updateBackground(from: artworkImage) }
         }
         // So the player's "Go to album" can tell this is the screen it would open.
-        .onAppear { screenToken?.key = .album(album.id.raw) }
+        .onAppear {
+            ScrollActivity.shared.pause(for: 0.6)
+            screenToken?.key = .album(album.id.raw)
+        }
         .task {
             await loadSongs()
         }
