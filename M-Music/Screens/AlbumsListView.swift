@@ -1,10 +1,3 @@
-//
-//  AlbumsListView.swift
-//  M-Music
-//
-//  Created by Ivan on 02.09.2026.
-//
-
 import SwiftUI
 
 private enum AlbumFilterOption: LocalizedStringKey, CaseIterable {
